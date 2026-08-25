@@ -1,0 +1,1391 @@
+---
+title: "02_SI_analyses"
+author: "Alex Boren"
+date: "2026-08-20"
+output: html_document
+---
+
+This file contains the code for the analyses that are not included in the main text of the manuscript. These analyses are included in the SI Appendix, and include assessing the skew and kurtosis of Likert items (section 3.1); item-level effects of viewing condition using ANOVA/MANOVA and ordinal regression analyses (section 3.2); and calculation of sentiment scores for word association tasks (section 2.1). 
+
+# Data loading and preparation for Likert analyses
+
+Install packages and load libraries; Load data
+```{r, results='hide', message=FALSE, warning=FALSE}
+library(tidyverse)
+library(effectsize)
+library(psych)
+library(ordinal)    
+library(car)      
+library(DescTools)  
+library(e1071) 
+library(sandwich)
+library(lmtest) 
+library(biotools) 
+
+#load data 
+data <- read.csv("/Users/alexandraboren/Documents/github/wicked_tuna/data/final survey data - manuscript_r_input.csv",
+                 header=TRUE,
+                 stringsAsFactors=TRUE, 
+                 sep=",",
+                 na.strings="NA",
+                 dec=".",
+                 strip.white=TRUE)
+```
+
+Demographic variable preparation for analyses:
+Collapsing small cell size categories for education and ethnicity to comply with downstream model requirements 
+```{r}
+# Collapse small education categories into adjacent category (combine some high school or less (n = 6) with high school diploma or GED (n = 52))
+# Collapse small ethnicity categories (combine cells with n < 10 into Other)
+data <- data %>%
+  mutate(
+    education_collapsed = fct_collapse(as.factor(education),
+      "High school or less" = c("Some high school or less", "High school diploma or GED")),
+    ethnicity_collapsed = fct_lump_min(as.factor(ethnicity), min = 10, other_level = "Other"))
+
+#Verify
+data %>%
+  count(ethnicity_collapsed)
+data %>%
+  count(education_collapsed)
+```
+
+
+Convert Likert items to numeric values, perform transformations, and z-score
+```{r}
+# ── Convert Likert items to numeric values ─────────────────────────
+
+#Convert all outcome likert variables to numeric values
+likert_conversion <- c("Strongly disagree" = 1, "Somewhat disagree" = 2, 
+                       "Neither agree nor disagree" = 3, "Somewhat agree" = 4, "Strongly agree" = 5)
+data <- data %>%
+  mutate(across(narrtrans_1:narrtrans_5, ~ likert_conversion[as.character(.x)]),
+         across(characterid_1:characterid_8, ~ likert_conversion[as.character(.x)]),
+         across(aa_1:aa_5, ~ likert_conversion[as.character(.x)]))
+
+#Convert all covariate likert variables to numeric values
+likert_conversion_frequency <- c("Never" = 1, "1-2 times a year" = 2, 
+                                 "Several times a year" = 3, "Several times a month" = 4)
+data <- data %>%
+  mutate(realitytv_frequency = likert_conversion_frequency[as.character(realitytv_frequency)],
+         naturetv_frequency = likert_conversion_frequency[as.character(naturetv_frequency)],
+         fishing_frequency = likert_conversion_frequency[as.character(fishing_frequency)],
+         fish_consumption_frequency = likert_conversion_frequency[as.character(fish_consumption_frequency)])
+
+#convert watch more to numeric
+likert_conversion_watchmore <- c("Definitely not" = 1, "Probably not" = 2, "Probably yes" = 3, "Definitely yes" = 4)
+data <- data %>%
+  mutate(watch_more = likert_conversion_watchmore[as.character(watch_more)])
+
+#convert previous familiarity to numeric 
+likert_conversion_familiarity <- c("No, I have never heard of this show until now" = 1, "I have heard of the show, but I have never previously watched it" = 2,
+                                   "I have watched a few episodes of the show" = 3, "I have watched the show across multiple seasons" = 4)
+data <- data %>%
+  mutate(previous_familiarity = likert_conversion_familiarity[as.character(previous_familiarity)])
+
+
+# ── Transformations for non-normal items ─────────────────────────
+data <- data %>%
+  mutate(
+    narrtrans_1 = log(narrtrans_1),      # right-skewed: log transformation
+    narrtrans_2 = exp(narrtrans_2)          # left-skewed: power transformation
+  )
+
+# ── z-score all Likert items ────────────────────
+#Creating a new column with the suffix _z for each Likert item to identify the z-score version
+data <- data %>%
+  mutate(across(narrtrans_1:narrtrans_5, ~ as.numeric(scale(.x)), .names = "{.col}_z"),
+         across(realitytv_frequency:naturetv_frequency, ~ as.numeric(scale(.x)), .names = "{.col}_z"),
+         across(characterid_1:characterid_8, ~ as.numeric(scale(.x)), .names = "{.col}_z"),
+         across(aa_1:aa_5, ~ as.numeric(scale(.x)), .names = "{.col}_z"),
+         fish_consumption_frequency_z = as.numeric(scale(fish_consumption_frequency)),
+         fishing_frequency_z = as.numeric(scale(fishing_frequency)),
+         watch_more_z = as.numeric(scale(watch_more)),
+         previous_familiarity_z = as.numeric(scale(previous_familiarity)),
+         trust_level_z = scale(trust_level) %>% as.numeric())
+```
+
+Create table showing skewness and kurtosis values for all Likert items 
+```{r}
+# ── Skewness and kurtosis for all Likert items ────────────────────
+likert_items <- c("narrtrans_1_z", "narrtrans_2_z", "narrtrans_3_z",
+                  "narrtrans_4_z", "narrtrans_5_z",
+                  "characterid_1_z", "characterid_2_z", "characterid_3_z",
+                  "characterid_4_z", "characterid_5_z", "characterid_6_z",
+                  "characterid_7_z", "characterid_8_z",
+                  "aa_1_z", "aa_2_z", "aa_3_z", "aa_4_z", "aa_5_z",
+                  "realitytv_frequency_z", "naturetv_frequency_z",
+                  "fishing_frequency_z", "fish_consumption_frequency_z",
+                  "watch_more_z", "previous_familiarity_z")
+
+dist_table <- map_dfr(likert_items, ~ {
+  x <- na.omit(data[[.x]])
+  data.frame(
+    Item     = .x,
+    Mean     = round(mean(x), 3),
+    SD       = round(sd(x), 3),
+    Skewness = round(skewness(x), 3),
+    Kurtosis = round(kurtosis(x), 3))}) #reporting excess kurtosis (subtracting 3 to center the normal distribution at 0)
+print(dist_table)
+#skew should be <|2|, kurtosis should be <|7|
+```
+
+Repeating the above process for the sustainable fish purchasing Likert items, excluding na participants.
+
+The only questions with "NA's" are the 5 likert questions about sustainable fish purchasing behavior (participants could select strongly disagree - strongly agree OR "N/A I never eat fish" to each question). We are treating "NA(I never eat fish)" as missing data in a way that is compatible with the downstream analyses. 
+
+```{r}
+#These are the percentage of NA responses for each fishpurchase question:
+#fishpurchase_1  17.25 
+#fishpurchase_2  16.25 
+#fishpurchase_3  16.00 
+#fishpurchase_4 15.75 
+#fishpurchase_5 16.00
+
+#Excluding na responses for the sake of assessing skewness and kurtosis
+data_excl_fishNA <- data %>%
+  filter(!if_any(fishpurchase_1:fishpurchase_5, ~ . == "N/A (I never eat fish)"))
+
+#Convert likert response to numeric values and z-score
+likert_conversion <- c("Strongly disagree" = 1, "Somewhat disagree" = 2, 
+                       "Neither agree nor disagree" = 3, "Somewhat agree" = 4, 
+                       "Strongly agree" = 5)
+data_excl_fishNA <- data_excl_fishNA %>%
+  mutate(across(fishpurchase_1:fishpurchase_5, ~ likert_conversion[as.character(.x)])) %>%
+  mutate(across(fishpurchase_1:fishpurchase_5, ~ as.numeric(scale(.x)), .names = "{.col}_z"))
+
+#Calculate skewness and kurtosis
+likert_items_fish <- c("fishpurchase_1_z", "fishpurchase_2_z", "fishpurchase_3_z", "fishpurchase_4_z", "fishpurchase_5_z")
+
+dist_table_fish <- map_dfr(likert_items_fish, ~ {
+  x <- na.omit(data_excl_fishNA[[.x]])
+  data.frame(
+    Item     = .x,
+    Mean     = round(mean(x), 3),
+    SD       = round(sd(x), 3),
+    Skewness = round(skewness(x), 3),
+    Kurtosis = round(kurtosis(x), 3))})
+print(dist_table_fish)
+```
+
+## Type III ANOVA and MANOVA assessing impact of television show on Likert-item responses
+
+#### Check MANOVA assumptions for all items
+```{r}
+###Multivariate normality
+# Mardia's multivariate normality test and Box's M test (both sensitive to large sample sizes)
+
+# ── Define item groups for each MANOVA ────────────────────────────
+manova_groups <- list(
+  narrtrans   = c("narrtrans_1_z", "narrtrans_2_z", "narrtrans_3_z",
+                  "narrtrans_4_z", "narrtrans_5_z"),
+  characterid = c("characterid_1_z", "characterid_2_z", "characterid_3_z",
+                  "characterid_4_z", "characterid_5_z", "characterid_6_z",
+                  "characterid_7_z", "characterid_8_z"),
+  aa          = c("aa_1_z", "aa_2_z", "aa_3_z", "aa_4_z", "aa_5_z")
+)
+
+# ── Loop and collect results ───────────────────────────────────────
+manova_assumptions <- map_dfr(names(manova_groups), ~ {
+  
+  scale_name <- .x
+  items      <- manova_groups[[scale_name]]
+  
+  outcome_matrix <- as.matrix(data[, items])
+  
+  # Mardia's test
+  mardia_result <- mardia(outcome_matrix, plot = FALSE)
+  
+  # Box's M test
+  boxm_result <- boxM(
+    data     = outcome_matrix,
+    grouping = data$tv_show
+  )
+  
+  data.frame(
+    Scale            = scale_name,
+    N_items          = length(items),
+    Mardia_b1p       = round(mardia_result$b1p, 3),
+    Mardia_skew_chi2 = round(mardia_result$skew, 3),
+    Mardia_skew_p    = round(mardia_result$p.skew, 4),
+    Mardia_b2p       = round(mardia_result$b2p, 3),
+    Mardia_kurt_z    = round(mardia_result$kurtosis, 3),
+    Mardia_kurt_p    = round(mardia_result$p.kurt, 4),
+    BoxM_chi2        = round(boxm_result$statistic, 3),
+    BoxM_df          = as.integer(boxm_result$parameter),
+    BoxM_p           = round(boxm_result$p.value, 4),
+    stringsAsFactors = FALSE)
+})
+print(manova_assumptions)
+
+###Running tests separately for fish purchase items due to na exclusion
+#Mardia test
+outcome_matrix_fish <- as.matrix(
+  data_excl_fishNA[, c("fishpurchase_1_z", "fishpurchase_2_z", "fishpurchase_3_z", "fishpurchase_4_z", "fishpurchase_5_z")])
+mardia_result <- mardia(outcome_matrix_fish, plot = FALSE)
+print(mardia_result)
+
+#Box's M test
+outcome_matrix_fish_m <- as.matrix(
+  data_excl_fishNA[, c("fishpurchase_1_z", "fishpurchase_2_z", "fishpurchase_3_z", "fishpurchase_4_z", "fishpurchase_5_z")])
+boxm_result <- boxM(
+  data  = outcome_matrix_fish_m,
+  grouping = data_excl_fishNA$tv_show)
+print(boxm_result)
+```
+
+#### Narrative Transportation Likert items
+
+Univariate ANOVAs:
+
+Check ANOVA assumptions
+```{r}
+#1. Multicollinearity (VIF scores)
+#Fit model on just one outcome (same predictor variables for each)
+vif_fit <- lm(narrtrans_1_z ~ tv_show + age + gender + education_collapsed + 
+                ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z,
+              data = data)
+vif(vif_fit) #all <2 
+
+#2. Normality of residuals (QQ plots)
+plots <- lapply(c("narrtrans_1_z", "narrtrans_2_z", "narrtrans_3_z",
+                  "narrtrans_4_z", "narrtrans_5_z"), function(item) {
+  fit <- lm(as.formula(paste(item, "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z")), data = data)
+  res <- residuals(fit)
+  ggplot(data.frame(res = res), aes(sample = res)) + stat_qq(size=0.8) + stat_qq_line(color = "red") + ggtitle(item) + theme_minimal()
+})
+wrap_plots(plots, ncol = 3)
+
+#3. Homogeneity of variance (Levenne's Test)
+assumption_nt <- map_dfr(
+  c("narrtrans_1_z", "narrtrans_2_z", "narrtrans_3_z",
+    "narrtrans_4_z", "narrtrans_5_z"), ~ {item <- .x
+  fit <- lm(
+    as.formula(paste(item,
+      "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed +
+         realitytv_frequency_z + naturetv_frequency_z")),
+    data = data)
+
+  lev   <- leveneTest(
+    as.formula(paste(item, "~ tv_show")),
+    data = data)
+  
+  data.frame(
+    Item        = item,
+    Levene_F    = round(lev$`F value`[1], 3),
+    Levene_p    = round(lev$`Pr(>F)`[1], 4),
+    stringsAsFactors = FALSE)})
+
+print(assumption_nt)
+```
+
+Run univariate ANOVAs.
+
+Additionally, use HC3 for narrtrans_2 and narrtrans_3 (due to Levenne's test showing violations for homogeneity of variance) - because ANOVA is robust to violations of variance homogeneity at large sample sizes, we include narrtrans_2 and _3 in the primary ANOVAs, and then run the HC3 as an additional analysis check.
+```{r}
+likert_cols <- c("narrtrans_1_z", "narrtrans_2_z", "narrtrans_3_z", "narrtrans_4_z", "narrtrans_5_z")
+
+anova_narrtrans <- map_dfr(likert_cols, ~ {
+  question <- .x
+  # Fit model
+  fit <- lm(as.formula(paste(question, 
+    "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z")),
+    data = data)
+  # Type 3 ANOVA
+  aov_results <- Anova(fit, type = 3)
+  # Build ANOVA dataframe
+  anova_df <- as.data.frame(aov_results)
+  anova_df$Source <- rownames(anova_df)
+  anova_df$MS <- anova_df$`Sum Sq` / anova_df$Df
+  # Partial eta squared
+  eta_df <- as.data.frame(eta_squared(aov_results, partial = TRUE, ci = NULL))
+  eta_df$Source <- eta_df$Parameter
+  # Join
+  final_df <- dplyr::left_join(anova_df, eta_df, by = "Source")
+  # Select and rename columns
+  final_df <- final_df[, c("Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")]
+  # Add question label and move to front
+  final_df$Question <- question
+  final_df <- final_df[, c("Question", "Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")]
+  # Round
+  final_df <- final_df %>%
+    mutate(across(where(is.numeric), ~ round(., 3)))
+  final_df[is.na(final_df)] <- ""
+  final_df
+})
+
+print(anova_narrtrans)
+
+
+#Use HC3 (heteroscedasticity-consistent standard errors) for items that failed Levenne's test 
+#NT2:
+m_nt2 <- lm(narrtrans_2_z ~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z, data=data) 
+
+Anova(m_nt2, vcov = vcovHC(m_nt2, type = "HC3"), type = 3)
+coeftest(m_nt2, vcov = vcovHC(m_nt2, type = "HC3"))
+
+#NT3:
+m_nt3 <- lm(narrtrans_3_z ~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z, data=data) 
+
+Anova(m_nt3, vcov = vcovHC(m_nt3, type = "HC3"), type = 3)
+coeftest(m_nt3, vcov = vcovHC(m_nt3, type = "HC3"))
+
+```
+
+Run MANOVA
+```{r}
+#MANOVA (assessing likert items compositely)
+manova_narrtrans <- manova(cbind(narrtrans_1_z, narrtrans_2_z, narrtrans_3_z, narrtrans_4_z, narrtrans_5_z) ~ 
+    tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z, data = data)
+
+#Extract Pillai's Trace and then build results table
+pillai <- summary(manova_narrtrans, test = "Pillai")$stats
+pillai_df <- as.data.frame(pillai[rownames(pillai) != "Residuals", ])
+
+manova_narrtrans_df <- data.frame(
+  Source       = rownames(pillai_df),
+  Pillai       = round(pillai_df$Pillai, 3),
+  F_approx     = round(pillai_df$`approx F`, 3),
+  df1          = pillai_df$`num Df`,
+  df2          = pillai_df$`den Df`,
+  p_value      = round(pillai_df$`Pr(>F)`, 3)) %>%
+  mutate(
+    Eta2_partial = round((F_approx * df1) / (F_approx * df1 + df2), 3),
+    p_value      = ifelse(p_value < 0.001, "<.001", as.character(p_value)))
+print(manova_narrtrans_df)
+```
+
+#### Character Identification Likert items
+
+Univariate ANOVAs:
+
+Check ANOVA assumptions
+```{r}
+# ── Check ANOVA assumptions ─────────────
+#1. Multicollinearity (VIF scores)
+vif_fit <- lm(characterid_1_z ~ tv_show + age + gender + education_collapsed + 
+                ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z,
+              data = data)
+vif(vif_fit) #all <2 
+
+#2. Normality of residuals (QQ plots)
+plots <- lapply(c("characterid_1_z", "characterid_2_z", "characterid_3_z", "characterid_4_z",
+    "characterid_5_z", "characterid_6_z", "characterid_7_z", "characterid_8_z"), function(item) {
+  fit <- lm(as.formula(paste(item, "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z")), data = data)
+  res <- residuals(fit)
+  ggplot(data.frame(res = res), aes(sample = res)) + stat_qq(size=0.8) + stat_qq_line(color = "red") + ggtitle(item) + theme_minimal()
+})
+wrap_plots(plots, ncol = 4)
+
+#3. Homogeneity of variance (Levenne's Test)
+assumption_ci <- map_dfr(
+  c("characterid_1_z", "characterid_2_z", "characterid_3_z", "characterid_4_z",
+    "characterid_5_z", "characterid_6_z", "characterid_7_z", "characterid_8_z"), ~ {item <- .x
+  fit <- lm(
+    as.formula(paste(item,
+      "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed +
+         realitytv_frequency_z + naturetv_frequency_z")),
+    data = data)
+
+  lev   <- leveneTest(
+    as.formula(paste(item, "~ tv_show")),
+    data = data)
+  
+  data.frame(
+    Item        = item,
+    Levene_F    = round(lev$`F value`[1], 3),
+    Levene_p    = round(lev$`Pr(>F)`[1], 4),
+    stringsAsFactors = FALSE)})
+
+print(assumption_ci)
+```
+
+Run univariate ANOVAs.
+
+Items characterid_2, _5, _7, _8 violated Levenne's test - use HC3 as an additional confirmation of results for these items
+```{r}
+likert_cols <- c("characterid_1_z", "characterid_2_z", "characterid_3_z", "characterid_4_z",
+                 "characterid_5_z", "characterid_6_z", "characterid_7_z", "characterid_8_z")
+
+anova_ci <- map_dfr(likert_cols, ~ {
+  question <- .x
+  # Fit model
+  fit <- lm(as.formula(paste(question, 
+    "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z")),
+    data = data)
+  # Type 3 ANOVA
+  aov_results <- Anova(fit, type = 3)
+  # Build ANOVA dataframe
+  anova_df <- as.data.frame(aov_results)
+  anova_df$Source <- rownames(anova_df)
+  anova_df$MS <- anova_df$`Sum Sq` / anova_df$Df
+  # Partial eta squared
+  eta_df <- as.data.frame(eta_squared(aov_results, partial = TRUE, ci = NULL))
+  eta_df$Source <- eta_df$Parameter
+  # Join
+  final_df <- dplyr::left_join(anova_df, eta_df, by = "Source")
+  # Select and rename columns
+  final_df <- final_df[, c("Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")]
+  # Add question label and move to front
+  final_df$Question <- question
+  final_df <- final_df[, c("Question", "Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")]
+  # Round
+  final_df <- final_df %>%
+    mutate(across(where(is.numeric), ~ round(., 3)))
+  final_df[is.na(final_df)] <- ""
+  final_df
+})
+
+print(anova_ci)
+
+
+#Use HC3 (heteroscedasticity-consistent standard errors) for items that failed Levenne's test to correct for unequal variances while keeping all covariates.
+for (item in c("characterid_2_z", "characterid_5_z", "characterid_7_z", "characterid_8_z")) {
+  fit <- lm(as.formula(paste(item,
+    "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed +
+       realitytv_frequency_z + naturetv_frequency_z")),
+    data = data)
+  result <- coeftest(fit, vcov = vcovHC(fit, type = "HC3"))
+  cat("\n", item, "\n")
+  print(result)}
+```
+
+Run MANOVA
+```{r}
+manova_characterid <- manova(cbind(characterid_1_z, characterid_2_z, characterid_3_z, characterid_4_z, characterid_5_z, characterid_6_z, characterid_7_z, characterid_8_z) ~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z, data = data)
+
+#Extract Pillai's Trace and then build results table
+pillai <- summary(manova_characterid, test = "Pillai")$stats
+pillai_df <- as.data.frame(pillai[rownames(pillai) != "Residuals", ])
+
+manova_characterid_df <- data.frame(
+  Source       = rownames(pillai_df),
+  Pillai       = round(pillai_df$Pillai, 3),
+  F_approx     = round(pillai_df$`approx F`, 3),
+  df1          = pillai_df$`num Df`,
+  df2          = pillai_df$`den Df`,
+  p_value      = round(pillai_df$`Pr(>F)`, 3)) %>%
+  mutate(
+    Eta2_partial = round((F_approx * df1) / (F_approx * df1 + df2), 3),
+    p_value      = ifelse(p_value < 0.001, "<.001", as.character(p_value)))
+print(manova_characterid_df)
+```
+
+#### Human-Fish Relationships Likert items
+
+Univariate ANOVAs:
+
+Check ANOVA assumptions
+```{r}
+# ── Check ANOVA assumptions ─────────────
+
+#1. Multicollinearity (VIF scores)
+vif_fit <- lm(aa_1_z ~ tv_show + age + gender + education_collapsed + 
+                ethnicity_collapsed + fish_consumption_frequency_z + fishing_frequency_z,
+              data = data)
+vif(vif_fit) #all <2 
+
+#2. Normality of residuals (QQ plots) 
+plots <- lapply(c("aa_1_z", "aa_2_z", "aa_3_z", "aa_4_z", "aa_5_z"), function(item) {
+  fit <- lm(as.formula(paste(item, "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + fish_consumption_frequency_z + fishing_frequency_z")), data = data)
+  res <- residuals(fit)
+  ggplot(data.frame(res = res), aes(sample = res)) + stat_qq(size=0.8) + stat_qq_line(color = "red") + ggtitle(item) + theme_minimal()
+})
+wrap_plots(plots, ncol = 3)
+
+#3. Homogeneity of variance (Levenne's Test)
+assumption_aa <- map_dfr(
+  c("aa_1_z", "aa_2_z", "aa_3_z", "aa_4_z", "aa_5_z"), ~ {item <- .x
+  fit <- lm(
+    as.formula(paste(item,
+      "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed +
+         fishing_frequency_z + fish_consumption_frequency_z")),
+    data = data)
+
+  lev   <- leveneTest(
+    as.formula(paste(item, "~ tv_show")),
+    data = data)
+  data.frame(
+    Item        = item,
+    Levene_F    = round(lev$`F value`[1], 3),
+    Levene_p    = round(lev$`Pr(>F)`[1], 4),
+    stringsAsFactors = FALSE)})
+print(assumption_aa)
+```
+
+Item aa_1 violated Levenne's test - use HC3 as an additional confirmation of results for this items
+
+
+Run univariate ANOVAs. 
+```{r}
+likert_cols <- c("aa_1_z", "aa_2_z", "aa_3_z", "aa_4_z", "aa_5_z")
+
+anova_aa <- map_dfr(likert_cols, ~ {
+  question <- .x
+  # Fit model
+  fit <- lm(as.formula(paste(question, 
+    "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + fish_consumption_frequency_z + fishing_frequency_z")),
+    data = data)
+  # Type 3 ANOVA
+  aov_results <- Anova(fit, type = 3)
+  # Build ANOVA dataframe
+  anova_df <- as.data.frame(aov_results)
+  anova_df$Source <- rownames(anova_df)
+  anova_df$MS <- anova_df$`Sum Sq` / anova_df$Df
+  # Partial eta squared
+  eta_df <- as.data.frame(eta_squared(aov_results, partial = TRUE, ci = NULL))
+  eta_df$Source <- eta_df$Parameter
+  # Join
+  final_df <- dplyr::left_join(anova_df, eta_df, by = "Source")
+  # Select and rename columns
+  final_df <- final_df[, c("Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")]
+  # Add question label and move to front
+  final_df$Question <- question
+  final_df <- final_df[, c("Question", "Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")]
+  # Round
+  final_df <- final_df %>%
+    mutate(across(where(is.numeric), ~ round(., 3)))
+  final_df[is.na(final_df)] <- ""
+  final_df
+})
+
+print(anova_aa)
+
+
+#Use HC3 (heteroscedasticity-consistent standard errors) for items that failed Levenne's test 
+#HFR1:
+m_hfr1 <- lm(aa_1_z ~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + fish_consumption_frequency_z + fishing_frequency_z, data=data) 
+
+Anova(m_hfr1, vcov = vcovHC(m_hfr1, type = "HC3"), type = 3)
+coeftest(m_hfr1, vcov = vcovHC(m_hfr1, type = "HC3"))
+```
+
+MANOVA
+```{r}
+manova_aa <- manova(cbind(aa_1_z, aa_2_z, aa_3_z, aa_4_z, aa_5_z) ~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + fish_consumption_frequency_z + fishing_frequency_z, data = data)
+
+#Extract Pillai's Trace and then build results table for MANOVA
+pillai <- summary(manova_aa, test = "Pillai")$stats
+pillai_df <- as.data.frame(pillai[rownames(pillai) != "Residuals", ])
+
+manova_aa_df <- data.frame(
+  Source       = rownames(pillai_df),
+  Pillai       = round(pillai_df$Pillai, 3),
+  F_approx     = round(pillai_df$`approx F`, 3),
+  df1          = pillai_df$`num Df`,
+  df2          = pillai_df$`den Df`,
+  p_value      = round(pillai_df$`Pr(>F)`, 3)) %>%
+  mutate(
+    Eta2_partial = round((F_approx * df1) / (F_approx * df1 + df2), 3),
+    p_value      = ifelse(p_value < 0.001, "<.001", as.character(p_value)))
+print(manova_aa_df)
+```
+
+#### Sustainable fish purchasing Likert items
+
+Univariate ANOVAs:
+
+Check ANOVA assumptions
+```{r}
+#Excluding na responses
+data_excl_fishna <- data %>%
+  filter(!if_any(fishpurchase_1:fishpurchase_5, ~ . == "N/A (I never eat fish)"))
+
+#Convert likert response to numeric values and z-score
+likert_conversion <- c("Strongly disagree" = 1, "Somewhat disagree" = 2, 
+                       "Neither agree nor disagree" = 3, "Somewhat agree" = 4, 
+                       "Strongly agree" = 5)
+data_excl_fishna <- data_excl_fishna %>%
+  mutate(across(fishpurchase_1:fishpurchase_5, ~ likert_conversion[as.character(.x)])) %>%
+  mutate(across(fishpurchase_1:fishpurchase_5, ~ as.numeric(scale(.x)), .names = "{.col}_z"))
+
+# ── Check ANOVA assumptions ─────────────
+
+#1. Multicollinearity (VIF scores)
+vif_fit <- lm(fishpurchase_1_z ~ tv_show + age + gender + education_collapsed + 
+                ethnicity_collapsed + fish_consumption_frequency_z + fishing_frequency_z,
+              data = data_excl_fishna)
+vif(vif_fit) #all <2 
+
+#2. Normality of residuals (QQ plots) 
+plots <- lapply(c("fishpurchase_1_z", "fishpurchase_2_z", "fishpurchase_3_z",
+    "fishpurchase_4_z", "fishpurchase_5_z"), function(item) {
+  fit <- lm(as.formula(paste(item, "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + fish_consumption_frequency_z + fishing_frequency_z")), data = data_excl_fishna)
+  res <- residuals(fit)
+  ggplot(data.frame(res = res), aes(sample = res)) + stat_qq(size=0.8) + stat_qq_line(color = "red") + ggtitle(item) + theme_minimal()
+})
+wrap_plots(plots, ncol = 3)
+
+#3. Homogeneity of variance (Levenne's Test)
+assumption_fp <- map_dfr(
+  c("fishpurchase_1_z", "fishpurchase_2_z", "fishpurchase_3_z",
+    "fishpurchase_4_z", "fishpurchase_5_z"), ~ {item <- .x
+  fit <- lm(
+    as.formula(paste(item,
+      "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed +
+         fishing_frequency_z + fish_consumption_frequency_z")),
+    data = data_excl_fishna)
+
+  lev   <- leveneTest(
+    as.formula(paste(item, "~ tv_show")),
+    data = data_excl_fishna)
+  data.frame(
+    Item        = item,
+    SW_W        = round(sw$statistic, 3),
+    SW_p        = round(sw$p.value, 3),
+    Levene_F    = round(lev$`F value`[1], 3),
+    Levene_p    = round(lev$`Pr(>F)`[1], 4),
+    stringsAsFactors = FALSE)})
+
+print(assumption_fp)
+```
+
+
+Run univariate ANOVAs. All items passed Levenee's test. 
+```{r}
+likert_cols <- c("fishpurchase_1_z", "fishpurchase_2_z", "fishpurchase_3_z",
+    "fishpurchase_4_z", "fishpurchase_5_z")
+
+anova_fp <- map_dfr(likert_cols, ~ {
+  question <- .x
+  # Fit model
+  fit <- lm(as.formula(paste(question, 
+    "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + fish_consumption_frequency_z + fishing_frequency_z")),
+    data = data_excl_fishna)
+  # Type 3 ANOVA
+  aov_results <- Anova(fit, type = 3)
+  # Build ANOVA dataframe
+  anova_df <- as.data.frame(aov_results)
+  anova_df$Source <- rownames(anova_df)
+  anova_df$MS <- anova_df$`Sum Sq` / anova_df$Df
+  # Partial eta squared
+  eta_df <- as.data.frame(eta_squared(aov_results, partial = TRUE, ci = NULL))
+  eta_df$Source <- eta_df$Parameter
+  # Join
+  final_df <- dplyr::left_join(anova_df, eta_df, by = "Source")
+  # Select and rename columns
+  final_df <- final_df[, c("Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")]
+  # Add question label and move to front
+  final_df$Question <- question
+  final_df <- final_df[, c("Question", "Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")]
+  # Round
+  final_df <- final_df %>%
+    mutate(across(where(is.numeric), ~ round(., 3)))
+  final_df[is.na(final_df)] <- ""
+  final_df
+})
+
+print(anova_fp)
+```
+
+
+Run MANOVA
+```{r}
+manova_fishpurchase <- manova(cbind(fishpurchase_1_z, fishpurchase_2_z, fishpurchase_3_z, fishpurchase_4_z, fishpurchase_5_z) ~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + fish_consumption_frequency_z + fishing_frequency_z, data = data_excl_fishna)
+
+#Extract Pillai's Trace and then build results table for MANOVA
+pillai <- summary(manova_fishpurchase, test = "Pillai")$stats
+pillai_df <- as.data.frame(pillai[rownames(pillai) != "Residuals", ])
+
+manova_fishpurchase_df <- data.frame(
+  Source       = rownames(pillai_df),
+  Pillai       = round(pillai_df$Pillai, 3),
+  F_approx     = round(pillai_df$`approx F`, 3),
+  df1          = pillai_df$`num Df`,
+  df2          = pillai_df$`den Df`,
+  p_value      = round(pillai_df$`Pr(>F)`, 3)) %>%
+  mutate(
+    Eta2_partial = round((F_approx * df1) / (F_approx * df1 + df2), 3),
+    p_value      = ifelse(p_value < 0.001, "<.001", as.character(p_value)))
+print(manova_fishpurchase_df)
+```
+
+
+## Ordinal regression analyses assessing impact of television show on Likert-item responses
+
+Preparing data for ordinal regression analysis: Re-load the same CSV file as above and name it "data_ordinal" - this will be used for the ordinal regression analyses, since these analyses require the outcome variables to be ordered factors, and we therefore do not transform the items as we have already done to narrtrans_1 and narrtrans_2 in "data".
+```{r, results='hide', message=FALSE, warning=FALSE}
+#load ordinal regression data 
+data_ordinal <- read.csv("/Users/alexandraboren/Documents/github/wicked_tuna/data/final survey data - manuscript_r_input.csv",
+                 header=TRUE,
+                 stringsAsFactors=TRUE, 
+                 sep=",",
+                 na.strings="NA",
+                 dec=".",
+                 strip.white=TRUE)
+```
+
+Collapse ethnicity and education categories to comply with cell size requirements, same process as shown above
+```{r}
+data_ordinal <- data_ordinal %>%
+  mutate(
+    education_collapsed = fct_collapse(as.factor(education),
+      "High school or less" = c("Some high school or less", "High school diploma or GED")),
+    ethnicity_collapsed = fct_lump_min(as.factor(ethnicity), min = 10, other_level = "Other"))
+
+#Verify
+data_ordinal %>%
+  count(ethnicity_collapsed)
+data_ordinal %>%
+  count(education_collapsed)
+```
+
+Convert all likert items to numeric values, same process as shown above (except not z-scoring items, since ordinal regression treats Likert items as ordinal values)
+```{r}
+#Convert all outcome likert variables to numeric values
+likert_conversion <- c("Strongly disagree" = 1, "Somewhat disagree" = 2, 
+                       "Neither agree nor disagree" = 3, "Somewhat agree" = 4, 
+                       "Strongly agree" = 5)
+  
+data_ordinal <- data_ordinal %>%
+  mutate(across(narrtrans_1:narrtrans_5, ~ likert_conversion[as.character(.x)]),
+         across(characterid_1:characterid_8, ~ likert_conversion[as.character(.x)]),
+         across(aa_1:aa_5, ~ likert_conversion[as.character(.x)]))
+
+#Convert all covariate likert variables to numeric values
+likert_conversion_frequency <- c("Never" = 1, "1-2 times a year" = 2, 
+                                 "Several times a year" = 3, "Several times a month" = 4)
+data_ordinal <- data_ordinal %>%
+  mutate(realitytv_frequency = likert_conversion_frequency[as.character(realitytv_frequency)],
+         naturetv_frequency = likert_conversion_frequency[as.character(naturetv_frequency)],
+         fishing_frequency = likert_conversion_frequency[as.character(fishing_frequency)],
+         fish_consumption_frequency = likert_conversion_frequency[as.character(fish_consumption_frequency)])
+```
+
+
+#### Narrative Transportation ordinal regression
+```{r}
+# ── Prepare variables ─────────────────────────────────────────────
+# Convert outcome to ordered factor
+likert_cols_nt <- c("narrtrans_1", "narrtrans_2", "narrtrans_3", "narrtrans_4", "narrtrans_5")
+data_ordinal <- data_ordinal %>%
+  mutate(across(all_of(likert_cols_nt),
+                ~ factor(.x, levels = 1:5, ordered = TRUE)))
+
+#verify
+cat("class of narrtrans_2:", class(data_ordinal$narrtrans_2), "\n")
+cat("unique values:", sort(unique(data_ordinal$narrtrans_2)), "\n")
+
+# ── Check model assumptions ───────────────────────────
+
+#1. Proportional odds (parallel lines assumption)
+#Testing primary effect variable (tv_show) only due to nominal_test not running well for the multinominal variables included in the models (eg age, education, etc)
+nominal_test(clm(narrtrans_1 ~ tv_show, data = data_ordinal))
+nominal_test(clm(narrtrans_2 ~ tv_show, data = data_ordinal)) #does not return result due to extreme ceiling effect
+nominal_test(clm(narrtrans_3 ~ tv_show, data = data_ordinal))
+nominal_test(clm(narrtrans_4 ~ tv_show, data = data_ordinal))
+nominal_test(clm(narrtrans_5 ~ tv_show, data = data_ordinal))
+#Results: all p values non-significant, indicating assumption is not violated. the exception is narrtrans_2, which does not return a result due to extreme ceiling effect...due to this sparsity issue, the proportional odds assumption cannot be tested due to response distribution constraints (see sparse cell sizes for 1, 2, and 3 for narrtrans_2 below)
+table(data_ordinal$narrtrans_2)
+
+#2. Multicollinearity
+#VIF scores assessed for each of the corresponding linear models (lm()) in the univariate ANOVAs - the VIF scores for each model were <2, showing no multicollinearity concerns
+
+
+# ── Table 1: Omnibus predictor significance ───────────────────────
+omnibus_results <- map_dfr(likert_cols_nt, ~ {
+  question <- .x
+  fit <- clm(
+    as.formula(paste(question,
+      "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency + naturetv_frequency")),
+    data    = data_ordinal, link    = "logit",
+    control = clm.control(maxIter = 1000, gradTol = 1e-6))
+  
+  null_fit <- clm(
+    as.formula(paste(question, "~ 1")), data = data_ordinal, link = "logit")
+  
+  # Overall model fit
+lrt_stat      <- as.numeric(2 * (logLik(fit) - logLik(null_fit)))
+df_diff       <- length(coef(fit)) - length(coef(null_fit))
+p_lrt         <- pchisq(lrt_stat, df = df_diff, lower.tail = FALSE)
+r2_nag        <- 1 - exp((2/nrow(data_ordinal)) *
+                    (logLik(null_fit) - logLik(fit)))
+r2_nag_scaled <- as.numeric(r2_nag /
+                    (1 - exp((2/nrow(data_ordinal)) *
+                     logLik(null_fit))))
+
+# Omnibus LRT per predictor
+  lrt_raw <- car::Anova(fit, type = 2)
+
+  # Build table using column name
+  data.frame(
+    Question   = question,
+    Source     = rownames(lrt_raw),
+    Chisq      = round(lrt_raw[["Chisq"]], 3),
+    Df         = as.integer(lrt_raw[["Df"]]),
+    p_omnibus  = round(lrt_raw[["Pr(>Chisq)"]], 3),
+    Model_LRT  = round(lrt_stat, 3),
+    Model_df   = df_diff,
+    Model_p    = round(p_lrt, 4),
+    Nagelkerke = round(r2_nag_scaled, 3),
+    stringsAsFactors = FALSE)
+})
+
+print(omnibus_results)
+
+
+# ── Table 2: Individual coefficient ORs ───────────────────────────
+or_results <- map_dfr(likert_cols_nt, ~ {
+  question <- .x
+  fit <- clm(
+    as.formula(paste(question,
+      "~ tv_show + age + gender +
+         education_collapsed + ethnicity_collapsed +
+         realitytv_frequency + naturetv_frequency")),
+    data    = data_ordinal, link    = "logit",
+    control = clm.control(maxIter = 1000, gradTol = 1e-6))
+  coef_names      <- names(coef(fit))
+  threshold_names <- names(fit$alpha)
+  predictor_names <- setdiff(coef_names, threshold_names)
+  if (length(predictor_names) == 0) {
+    cat("WARNING: No predictors for", question, "\n")
+    return(NULL)}
+  se_vals  <- sqrt(diag(vcov(fit))[predictor_names])
+  z_vals   <- coef(fit)[predictor_names] / se_vals
+  data.frame(
+    Question     = question,
+    Source       = predictor_names,
+    OR           = round(exp(coef(fit)[predictor_names]), 3),
+    CI_lower     = round(exp(coef(fit)[predictor_names] - 1.96 * se_vals), 3),
+    CI_upper     = round(exp(coef(fit)[predictor_names] + 1.96 * se_vals), 3),
+    p_individual = round((1 - pnorm(abs(z_vals))) * 2, 3),
+    row.names    = NULL,
+    stringsAsFactors = FALSE)
+})
+
+print(or_results)
+```
+
+
+#### Character Identification ordinal regression
+```{r}
+# ── Convert variables to ordered factors ─────────────────────────────────────────────
+likert_cols_ci <- c("characterid_1", "characterid_2", "characterid_3", "characterid_4",
+                    "characterid_5", "characterid_6", "characterid_7", "characterid_8")
+
+data_ordinal <- data_ordinal %>%
+  mutate(across(all_of(likert_cols_ci),
+                ~ factor(.x, levels = 1:5, ordered = TRUE)))
+
+#verify
+cat("class of characterid_2:", class(data_ordinal$characterid_2), "\n")
+cat("unique values:", sort(unique(data_ordinal$characterid_2)), "\n")
+
+# ── Check model assumptions ───────────────────────────
+
+#1. Proportional odds (parallel lines assumption)
+#Testing primary effect variable (tv_show) only due to nominal_test not running well for the multinominal variables included in the models (eg age, education, etc)
+nominal_test(clm(characterid_1 ~ tv_show, data = data_ordinal))
+nominal_test(clm(characterid_2 ~ tv_show, data = data_ordinal))
+nominal_test(clm(characterid_3 ~ tv_show, data = data_ordinal))
+nominal_test(clm(characterid_4 ~ tv_show, data = data_ordinal))
+nominal_test(clm(characterid_5 ~ tv_show, data = data_ordinal))
+nominal_test(clm(characterid_6 ~ tv_show, data = data_ordinal))
+nominal_test(clm(characterid_7 ~ tv_show, data = data_ordinal)) # p = 0.03666...use partial proportional odds model (see bottom of code chunk) 
+nominal_test(clm(characterid_8 ~ tv_show, data = data_ordinal))
+#Results: all p values non-significant except item 7
+
+
+#2. Multicollinearity
+#VIF scores assessed for each of the corresponding linear models (lm()) in the univariate ANOVAs - the VIF scores for each model were <2, showing no multicollinearity concerns
+
+
+# ── Table 1: Omnibus predictor significance ───────────────────────
+omnibus_results <- map_dfr(likert_cols_ci, ~ {
+  question <- .x
+  fit <- clm(
+    as.formula(paste(question,
+      "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency + naturetv_frequency")),
+    data    = data_ordinal, link    = "logit",
+    control = clm.control(maxIter = 1000, gradTol = 1e-6))
+  
+  null_fit <- clm(
+    as.formula(paste(question, "~ 1")), data = data_ordinal, link = "logit")
+  
+  # Overall model fit
+lrt_stat      <- as.numeric(2 * (logLik(fit) - logLik(null_fit)))
+df_diff       <- length(coef(fit)) - length(coef(null_fit))
+p_lrt         <- pchisq(lrt_stat, df = df_diff, lower.tail = FALSE)
+r2_nag        <- 1 - exp((2/nrow(data_ordinal)) *
+                    (logLik(null_fit) - logLik(fit)))
+r2_nag_scaled <- as.numeric(r2_nag /
+                    (1 - exp((2/nrow(data_ordinal)) *
+                     logLik(null_fit))))
+
+# Omnibus LRT per predictor
+  lrt_raw <- car::Anova(fit, type = 2)
+
+  # Build table using column name
+  data.frame(
+    Question   = question,
+    Source     = rownames(lrt_raw),
+    Chisq      = round(lrt_raw[["Chisq"]], 3),
+    Df         = as.integer(lrt_raw[["Df"]]),
+    p_omnibus  = round(lrt_raw[["Pr(>Chisq)"]], 3),
+    Model_LRT  = round(lrt_stat, 3),
+    Model_df   = df_diff,
+    Model_p    = round(p_lrt, 4),
+    Nagelkerke = round(r2_nag_scaled, 3),
+    stringsAsFactors = FALSE)
+})
+
+print(omnibus_results)
+
+
+# ── Table 2: Individual coefficient ORs ───────────────────────────
+or_results <- map_dfr(likert_cols_ci, ~ {
+  question <- .x
+  fit <- clm(
+    as.formula(paste(question,
+      "~ tv_show + age + gender +
+         education_collapsed + ethnicity_collapsed +
+         realitytv_frequency + naturetv_frequency")),
+    data    = data_ordinal, link    = "logit",
+    control = clm.control(maxIter = 1000, gradTol = 1e-6))
+  coef_names      <- names(coef(fit))
+  threshold_names <- names(fit$alpha)
+  predictor_names <- setdiff(coef_names, threshold_names)
+  if (length(predictor_names) == 0) {
+    cat("WARNING: No predictors for", question, "\n")
+    return(NULL)}
+  se_vals  <- sqrt(diag(vcov(fit))[predictor_names])
+  z_vals   <- coef(fit)[predictor_names] / se_vals
+  data.frame(
+    Question     = question,
+    Source       = predictor_names,
+    OR           = round(exp(coef(fit)[predictor_names]), 3),
+    CI_lower     = round(exp(coef(fit)[predictor_names] - 1.96 * se_vals), 3),
+    CI_upper     = round(exp(coef(fit)[predictor_names] + 1.96 * se_vals), 3),
+    p_individual = round((1 - pnorm(abs(z_vals))) * 2, 3),
+    row.names    = NULL,
+    stringsAsFactors = FALSE)
+})
+
+print(or_results)
+
+
+# ── Partial proportional odds model for characterid_7 ─────────────
+fit_partial_ci7 <- clm(
+  characterid_7 ~ age + gender + education_collapsed +
+    ethnicity_collapsed + realitytv_frequency + naturetv_frequency,
+  nominal = ~ tv_show,
+  data = data_ordinal)
+
+# Section 1: Covariate ORs (proportional odds part)
+s <- summary(fit_partial_ci7)
+thresh_coefs    <- s$coefficients
+covariate_rows  <- thresh_coefs[!grepl("tv_show|\\|", rownames(thresh_coefs)), ]
+cov_estimates   <- as.numeric(covariate_rows[, "Estimate"])
+cov_se          <- as.numeric(covariate_rows[, "Std. Error"])
+cov_z           <- cov_estimates / cov_se
+
+partial_covariate_table <- data.frame(
+  Question     = "characterid_7",
+  Source       = rownames(covariate_rows),
+  OR           = round(exp(cov_estimates), 3),
+  CI_lower     = round(exp(cov_estimates - 1.96 * cov_se), 3),
+  CI_upper     = round(exp(cov_estimates + 1.96 * cov_se), 3),
+  p_individual = round(2 * (1 - pnorm(abs(cov_z))), 3),
+  row.names    = NULL,
+  stringsAsFactors = FALSE)
+print(partial_covariate_table)
+
+# Section 2: tv_show threshold-specific ORs (nominal part)
+tv_rows  <- thresh_coefs[grepl("tv_show", rownames(thresh_coefs)), ]
+theta    <- as.numeric(tv_rows[, "Estimate"])
+se_theta <- as.numeric(tv_rows[, "Std. Error"])
+z_vals   <- theta / se_theta
+p_vals   <- 2 * (1 - pnorm(abs(z_vals)))
+
+threshold_table <- data.frame(
+  Question  = "characterid_7",
+  Threshold = rownames(tv_rows),
+  OR        = round(exp(theta), 3),
+  CI_lower  = round(exp(theta - 1.96 * se_theta), 3),
+  CI_upper  = round(exp(theta + 1.96 * se_theta), 3),
+  z         = round(z_vals, 3),
+  p         = round(p_vals, 4),
+  stringsAsFactors = FALSE)
+print(threshold_table)
+
+# Section 3: Model fit
+null_fit_ci7  <- clm(characterid_7 ~ 1, data = data_ordinal, link = "logit")
+lrt_stat_ci7  <- as.numeric(2 * (logLik(fit_partial_ci7) - logLik(null_fit_ci7)))
+df_diff_ci7   <- length(coef(fit_partial_ci7)) - length(coef(null_fit_ci7))
+p_lrt_ci7     <- pchisq(lrt_stat_ci7, df = df_diff_ci7, lower.tail = FALSE)
+r2_nag_ci7    <- 1 - exp((2/nrow(data_ordinal)) *
+                    (logLik(null_fit_ci7) - logLik(fit_partial_ci7)))
+r2_scaled_ci7 <- as.numeric(r2_nag_ci7 /
+                    (1 - exp((2/nrow(data_ordinal)) *
+                     logLik(null_fit_ci7))))
+
+partial_fit_table <- data.frame(
+  Question   = "characterid_7",
+  Model_LRT  = round(lrt_stat_ci7, 3),
+  Model_df   = df_diff_ci7,
+  Model_p    = round(p_lrt_ci7, 4),
+  Nagelkerke = round(r2_scaled_ci7, 3))
+print(partial_fit_table)
+```
+
+#### Human-Fish Relationships ordinal regression
+```{r}
+# ── Convert variables to ordered factors ─────────────────────────────────────────
+likert_cols_aa <- c("aa_1", "aa_2", "aa_3", "aa_4", "aa_5")
+
+# Convert to ordered factors
+data_ordinal <- data_ordinal %>%
+  mutate(across(all_of(likert_cols_aa),
+                ~ factor(.x, levels = 1:5, ordered = TRUE)))
+
+#verify
+cat("class of aa_1:", class(data_ordinal$aa_1), "\n")
+cat("unique values:", sort(unique(data_ordinal$aa_1)), "\n")
+
+
+# ── Check model assumptions ───────────────────────────
+
+#1. Proportional odds (parallel lines assumption)
+#Testing primary effect variable (tv_show) only due to nominal_test not running well for the multinominal variables included in the models (eg age, education, etc)
+nominal_test(clm(aa_1 ~ tv_show, data = data_ordinal))
+nominal_test(clm(aa_2 ~ tv_show, data = data_ordinal))
+nominal_test(clm(aa_3 ~ tv_show, data = data_ordinal))
+nominal_test(clm(aa_4 ~ tv_show, data = data_ordinal))
+nominal_test(clm(aa_5 ~ tv_show, data = data_ordinal))
+#Results: all p values non-significant 
+
+
+#2. Multicollinearity
+#VIF scores assessed for each of the corresponding linear models (lm()) in the univariate ANOVAs - the VIF scores for each model were <2, showing no multicollinearity concerns
+
+
+# ── Table 1: Omnibus predictor significance ───────────────────────
+omnibus_results <- map_dfr(likert_cols_aa, ~ {
+  question <- .x
+  fit <- clm(
+    as.formula(paste(question,
+      "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + fish_consumption_frequency + fishing_frequency")),
+    data    = data_ordinal, link    = "logit",
+    control = clm.control(maxIter = 1000, gradTol = 1e-6))
+  
+  null_fit <- clm(
+    as.formula(paste(question, "~ 1")), data = data_ordinal, link = "logit")
+  
+  # Overall model fit
+lrt_stat      <- as.numeric(2 * (logLik(fit) - logLik(null_fit)))
+df_diff       <- length(coef(fit)) - length(coef(null_fit))
+p_lrt         <- pchisq(lrt_stat, df = df_diff, lower.tail = FALSE)
+r2_nag        <- 1 - exp((2/nrow(data_ordinal)) *
+                    (logLik(null_fit) - logLik(fit)))
+r2_nag_scaled <- as.numeric(r2_nag /
+                    (1 - exp((2/nrow(data_ordinal)) *
+                     logLik(null_fit))))
+
+# Omnibus LRT per predictor
+  lrt_raw <- car::Anova(fit, type = 2)
+
+  # Build table using column name
+  data.frame(
+    Question   = question,
+    Source     = rownames(lrt_raw),
+    Chisq      = round(lrt_raw[["Chisq"]], 3),
+    Df         = as.integer(lrt_raw[["Df"]]),
+    p_omnibus  = round(lrt_raw[["Pr(>Chisq)"]], 3),
+    Model_LRT  = round(lrt_stat, 3),
+    Model_df   = df_diff,
+    Model_p    = round(p_lrt, 4),
+    Nagelkerke = round(r2_nag_scaled, 3),
+    stringsAsFactors = FALSE)
+})
+
+print(omnibus_results)
+
+
+# ── Table 2: Individual coefficient ORs ───────────────────────────
+or_results <- map_dfr(likert_cols_aa, ~ {
+  question <- .x
+  fit <- clm(
+    as.formula(paste(question,
+      "~ tv_show + age + gender +
+         education_collapsed + ethnicity_collapsed +
+         realitytv_frequency + naturetv_frequency")),
+    data    = data_ordinal, link    = "logit",
+    control = clm.control(maxIter = 1000, gradTol = 1e-6))
+  coef_names      <- names(coef(fit))
+  threshold_names <- names(fit$alpha)
+  predictor_names <- setdiff(coef_names, threshold_names)
+  if (length(predictor_names) == 0) {
+    cat("WARNING: No predictors for", question, "\n")
+    return(NULL)}
+  se_vals  <- sqrt(diag(vcov(fit))[predictor_names])
+  z_vals   <- coef(fit)[predictor_names] / se_vals
+  data.frame(
+    Question     = question,
+    Source       = predictor_names,
+    OR           = round(exp(coef(fit)[predictor_names]), 3),
+    CI_lower     = round(exp(coef(fit)[predictor_names] - 1.96 * se_vals), 3),
+    CI_upper     = round(exp(coef(fit)[predictor_names] + 1.96 * se_vals), 3),
+    p_individual = round((1 - pnorm(abs(z_vals))) * 2, 3),
+    row.names    = NULL,
+    stringsAsFactors = FALSE)
+})
+
+print(or_results)
+```
+
+#### Sustainable fish purchasing ordinal regression
+```{r}
+# ── Prepare variables ─────────────────────────────────────────────
+#exclude na participants
+data_ordinal_exclfishna <- data_ordinal %>%
+  filter(!if_any(fishpurchase_1:fishpurchase_5, 
+                 ~ . == "N/A (I never eat fish)"))
+
+likert_cols_fp <- c("fishpurchase_1", "fishpurchase_2", "fishpurchase_3", "fishpurchase_4", "fishpurchase_5")
+
+# Convert to numeric values, then to ordered factors
+likert_conversion <- c("Strongly disagree" = 1, "Somewhat disagree" = 2, 
+                       "Neither agree nor disagree" = 3, "Somewhat agree" = 4, 
+                       "Strongly agree" = 5)
+
+data_ordinal_exclfishna <- data_ordinal_exclfishna %>%
+  mutate(across(fishpurchase_1:fishpurchase_5, ~ likert_conversion[as.character(.x)]))
+
+data_ordinal_exclfishna <- data_ordinal_exclfishna %>%
+  mutate(across(all_of(likert_cols_fp),
+                ~ factor(.x, levels = 1:5, ordered = TRUE)))
+
+#verify
+cat("class of fishpurchase_1:", class(data_ordinal_exclfishna$fishpurchase_1), "\n")
+cat("unique values:", sort(unique(data_ordinal_exclfishna$fishpurchase_1)), "\n")
+
+# ── Check model assumptions ───────────────────────────
+
+#1. Proportional odds (parallel lines assumption)
+#Testing primary effect variable (tv_show) only due to nominal_test not running well for the multinominal variables included in the models (eg age, education, etc)
+nominal_test(clm(fishpurchase_1 ~ tv_show, data = data_ordinal_exclfishna))
+nominal_test(clm(fishpurchase_2 ~ tv_show, data = data_ordinal_exclfishna))
+nominal_test(clm(fishpurchase_3 ~ tv_show, data = data_ordinal_exclfishna))
+nominal_test(clm(fishpurchase_4 ~ tv_show, data = data_ordinal_exclfishna))
+nominal_test(clm(fishpurchase_5 ~ tv_show, data = data_ordinal_exclfishna)) #p = 0.01889...will use partial proportional odds model (see bottom of code chunk)
+#Results: all p values non-significante except fishpurchase_5
+
+
+#2. Multicollinearity
+#VIF scores assessed for each of the corresponding linear models (lm()) in the univariate ANOVAs - the VIF scores for each model were <2, showing no multicollinearity concerns
+
+
+# ── Table 1: Omnibus predictor significance ───────────────────────
+omnibus_results <- map_dfr(likert_cols_fp, ~ {
+  question <- .x
+  fit <- clm(
+    as.formula(paste(question,
+      "~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + fishing_frequency + fish_consumption_frequency")),
+    data    = data_ordinal_exclfishna, link    = "logit",
+    control = clm.control(maxIter = 1000, gradTol = 1e-6))
+  
+  null_fit <- clm(
+    as.formula(paste(question, "~ 1")), data = data_ordinal_exclfishna, link = "logit")
+  
+  # Overall model fit
+lrt_stat      <- as.numeric(2 * (logLik(fit) - logLik(null_fit)))
+df_diff       <- length(coef(fit)) - length(coef(null_fit))
+p_lrt         <- pchisq(lrt_stat, df = df_diff, lower.tail = FALSE)
+r2_nag        <- 1 - exp((2/nrow(data_ordinal_exclfishna)) *
+                    (logLik(null_fit) - logLik(fit)))
+r2_nag_scaled <- as.numeric(r2_nag /
+                    (1 - exp((2/nrow(data_ordinal_exclfishna)) *
+                     logLik(null_fit))))
+
+# Omnibus LRT per predictor
+  lrt_raw <- car::Anova(fit, type = 2)
+    
+  # Build table using column name
+  data.frame(
+    Question   = question,
+    Source     = rownames(lrt_raw),
+    Chisq      = round(lrt_raw[["Chisq"]], 3),
+    Df         = as.integer(lrt_raw[["Df"]]),
+    p_omnibus  = round(lrt_raw[["Pr(>Chisq)"]], 3),
+    Model_LRT  = round(lrt_stat, 3),
+    Model_df   = df_diff,
+    Model_p    = round(p_lrt, 4),
+    Nagelkerke = round(r2_nag_scaled, 3),
+    stringsAsFactors = FALSE)
+})
+
+print(omnibus_results)
+
+# ── Table 2: Individual coefficient ORs ───────────────────────────
+or_results <- map_dfr(likert_cols_fp, ~ {
+  question <- .x
+  fit <- clm(
+    as.formula(paste(question,
+      "~ tv_show + age + gender +
+         education_collapsed + ethnicity_collapsed +
+         fishing_frequency + fish_consumption_frequency")),
+    data    = data_ordinal_exclfishna, link    = "logit",
+    control = clm.control(maxIter = 1000, gradTol = 1e-6))
+  coef_names      <- names(coef(fit))
+  threshold_names <- names(fit$alpha)
+  predictor_names <- setdiff(coef_names, threshold_names)
+  if (length(predictor_names) == 0) {
+    cat("WARNING: No predictors for", question, "\n")
+    return(NULL)}
+  se_vals  <- sqrt(diag(vcov(fit))[predictor_names])
+  z_vals   <- coef(fit)[predictor_names] / se_vals
+  data.frame(
+    Question     = question,
+    Source       = predictor_names,
+    OR           = round(exp(coef(fit)[predictor_names]), 3),
+    CI_lower     = round(exp(coef(fit)[predictor_names] - 1.96 * se_vals), 3),
+    CI_upper     = round(exp(coef(fit)[predictor_names] + 1.96 * se_vals), 3),
+    p_individual = round((1 - pnorm(abs(z_vals))) * 2, 3),
+    row.names    = NULL,
+    stringsAsFactors = FALSE)
+})
+
+print(or_results)
+
+# ── Partial proportional odds model for fishpurchase_5 ─────────────
+fit_partial_fp5 <- clm(
+  fishpurchase_5 ~ age + gender + education_collapsed +
+    ethnicity_collapsed + fishing_frequency + fish_consumption_frequency,
+  nominal = ~ tv_show,
+  data = data_ordinal_exclfishna)
+
+# Section 1: Covariate ORs (proportional odds part)
+s <- summary(fit_partial_fp5)
+thresh_coefs    <- s$coefficients
+covariate_rows  <- thresh_coefs[!grepl("tv_show|\\|", rownames(thresh_coefs)), ]
+cov_estimates   <- as.numeric(covariate_rows[, "Estimate"])
+cov_se          <- as.numeric(covariate_rows[, "Std. Error"])
+cov_z           <- cov_estimates / cov_se
+
+partial_covariate_table <- data.frame(
+  Question     = "fishpurchase_5",
+  Source       = rownames(covariate_rows),
+  OR           = round(exp(cov_estimates), 3),
+  CI_lower     = round(exp(cov_estimates - 1.96 * cov_se), 3),
+  CI_upper     = round(exp(cov_estimates + 1.96 * cov_se), 3),
+  p_individual = round(2 * (1 - pnorm(abs(cov_z))), 3),
+  row.names    = NULL,
+  stringsAsFactors = FALSE)
+print(partial_covariate_table)
+
+# Section 2: tv_show threshold-specific ORs (nominal part)
+tv_rows  <- thresh_coefs[grepl("tv_show", rownames(thresh_coefs)), ]
+theta    <- as.numeric(tv_rows[, "Estimate"])
+se_theta <- as.numeric(tv_rows[, "Std. Error"])
+z_vals   <- theta / se_theta
+p_vals   <- 2 * (1 - pnorm(abs(z_vals)))
+
+threshold_table <- data.frame(
+  Question  = "fishpurchase_5",
+  Threshold = rownames(tv_rows),
+  OR        = round(exp(theta), 3),
+  CI_lower  = round(exp(theta - 1.96 * se_theta), 3),
+  CI_upper  = round(exp(theta + 1.96 * se_theta), 3),
+  z         = round(z_vals, 3),
+  p         = round(p_vals, 4),
+  stringsAsFactors = FALSE)
+print(threshold_table)
+
+# Section 3: Model fit
+null_fit_fp5  <- clm(fishpurchase_5 ~ 1, data = data_ordinal_exclfishna, link = "logit")
+lrt_stat_fp5  <- as.numeric(2 * (logLik(fit_partial_fp5) - logLik(null_fit_fp5)))
+df_diff_fp5   <- length(coef(fit_partial_fp5)) - length(coef(null_fit_fp5))
+p_lrt_fp5    <- pchisq(lrt_stat_fp5, df = df_diff_fp5, lower.tail = FALSE)
+r2_nag_fp5    <- 1 - exp((2/nrow(data_ordinal_exclfishna)) *
+                    (logLik(null_fit_fp5) - logLik(fit_partial_fp5)))
+r2_scaled_fp5 <- as.numeric(r2_nag_fp5 /
+                    (1 - exp((2/nrow(data_ordinal_exclfishna)) *
+                     logLik(null_fit_fp5))))
+
+partial_fit_table_fp5 <- data.frame(
+  Question   = "fishpurhcase_5",
+  Model_LRT  = round(lrt_stat_fp5, 3),
+  Model_df   = df_diff_fp5,
+  Model_p    = round(p_lrt_fp5, 4),
+  Nagelkerke = round(r2_scaled_fp5, 3))
+print(partial_fit_table_fp5)
+```
+
+# Calculating sentiment scores for word association tasks
+
+The code belows shows how the sentiment scores for episode words, fish words (pre viewing), and fish words (post viewing) were calculated. The CSV data file used in 01_main_analyses.Rmd already includes these calculated sentiment scores as columns. 
+
+Words associated with the episode
+```{r}
+##Upload CSV file of words associated with the episode (sentiment of positive, negative, or neutral was assigned to each word)
+data_episode <- read.csv("/Users/alexandraboren/Documents/github/wicked_tuna/data/episode_words_sentiment_manuscript.csv",
+                 header=TRUE,
+                 stringsAsFactors=TRUE, 
+                 sep=",",
+                 na.strings="NA",
+                 dec=".",
+                 strip.white=TRUE)
+
+##Calculate net sentiment score per participant
+sentiment_scores_ep <- data_episode %>%
+  group_by(qualtrics_ID) %>%
+  summarise(
+    n_positive = sum(final_sentiment == "positive"),
+    n_negative = sum(final_sentiment == "negative"),
+    n_neutral  = sum(final_sentiment == "neutral"),
+    total      = n(),
+    
+    # Net sentiment rescaled from [-1,1] to [0,1]
+    # 0 = maximally negative, 0.5 = neutral, 1 = maximally positive
+    sentiment_words_ep = ((n_positive - n_negative) / total + 1) / 2
+  ) %>%
+  dplyr::select(qualtrics_ID, sentiment_words_ep)
+
+##Spot check to ensure accurate calculations
+head(sentiment_scores_ep) #participant with 3 positive words should score 1.0; 3 negative words score 0.0; 2 positive, 1 negative score ~0.667; etc.
+```
+
+Words associated with fish
+```{r}
+##Upload CSV file of words associated with fish pre and post viewing (sentiment of positive, negative, or neutral was assigned to each word)
+data_fish <- read.csv("/Users/alexandraboren/Documents/github/wicked_tuna/data/fish_words_sentiment_manuscript.csv",
+                 header=TRUE,
+                 stringsAsFactors=TRUE, 
+                 sep=",",
+                 na.strings="NA",
+                 dec=".",
+                 strip.white=TRUE)
+
+#Calculate net sentiment score per participant per timepoint (pre and post viewing)
+sentiment_scores_fish <- data_fish %>%
+  group_by(qualtrics_ID, pre_post) %>%
+  summarise(
+    n_positive           = sum(final_sentiment == "positive"),
+    n_negative           = sum(final_sentiment == "negative"),
+    n_neutral            = sum(final_sentiment == "neutral"),
+    total                = n(),
+    sentiment_fish       = ((n_positive - n_negative) / total + 1) / 2,
+    .groups              = "drop"
+  )
+
+#Spot check to ensure accurate calculations
+head(sentiment_scores_fish) #participant with 3 positive words should score 1.0; 3 negative words score 0.0; 2 positive, 1 negative score ~0.667; etc.
+
+##Calculate pre/post change in sentiment scores 
+#Pivot to wide format and create columns fish_sentiment_pre and fish_sentiment_post
+fish_wide <- sentiment_scores_fish %>%
+  dplyr::select(qualtrics_ID, pre_post, sentiment_fish) %>%
+  pivot_wider(
+    names_from   = pre_post,
+    values_from  = sentiment_fish,
+    names_prefix = "fish_sentiment_"
+  )
+
+#Calculate change scores
+fish_wide <- fish_wide %>%
+  mutate(fish_sentiment_change = fish_sentiment_post - fish_sentiment_pre)
+
+# Positive = words became more positive after viewing
+# Negative = words became more negative after viewing
+# Near 0   = little change
+```

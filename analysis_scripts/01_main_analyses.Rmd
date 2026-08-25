@@ -1,0 +1,1599 @@
+---
+title: "01_main_analyses"
+author: "Alex Boren"
+date: "2026-08-20"
+output: html_document
+---
+
+This file contains the code for the analyses described in the main text of the manuscript. Following data loading and preparation, this file includes the engagement, trust, and sentiment analyses; rank choice analyses; donation amount analyses; and the construct-level analyses (regressions of hypothesized pathways and Multi Group SEM). 
+
+
+# Data Loading and Preparation
+
+Install packages and load libraries; Load data
+```{r, results='hide', message=FALSE, warning=FALSE}
+library(tidyverse)
+library(effectsize)
+library(psych)
+library(car)      
+library(DescTools)  
+library(ggeffects)
+library(sandwich) 
+library(lmtest) 
+library(biotools) 
+library(lavaan) 
+library(semTools) 
+library(emmeans)
+library(mlogit)
+library(nnet)
+library(marginaleffects)
+library(irr)
+library(mediation)
+
+#load data 
+data <- read.csv("data/final survey data - manuscript_r_input.csv",
+                 header=TRUE,
+                 stringsAsFactors=TRUE, 
+                 sep=",",
+                 na.strings="NA",
+                 dec=".",
+                 strip.white=TRUE)
+```
+
+Note: Columns containing potentially identifying information (i.e., emails used to sign petition and emails submitted for the debrief document) were removed from the datasheet to protect participant privacy. 
+
+
+### Demographic variable preparation for analyses
+
+Collapsing small cell size categories for education and ethnicity to comply with downstream model requirements 
+```{r}
+# Collapse small education categories into adjacent category (combine some high school or less (n = 6) with high school diploma or GED (n = 52))
+# Collapse small ethnicity categories (combine cells with n < 10 into Other)
+data <- data %>%
+  mutate(
+    education_collapsed = fct_collapse(as.factor(education),
+      "High school or less" = c("Some high school or less", "High school diploma or GED")),
+    ethnicity_collapsed = fct_lump_min(as.factor(ethnicity), min = 10, other_level = "Other"))
+
+#Verify
+data %>%
+  count(ethnicity_collapsed)
+data %>%
+  count(education_collapsed)
+```
+*Note on non-binary participants:* The non-binary participants (n = 5) were randomnly assigned to male or female to comply with cell size requirements of downstream models. The code below is what was used for this process; the gender assinments were manually fixed in the CSV file before inputting it, so the code below will show no non-binary participants and is therefore commented out to prevent run issues, but we include the code for transparency of the data cleaning process. Additionally, the qualtrics ID's of the non-binary participants, and the genders they were randomnly assigned, are listed below:
+
+qualtrics_ID	assigned_gender
+R_5C5NoHjKWxHg4AV	Male
+R_1MascCKjaSmk6od	Male
+R_6GPmBl05REg4fUB	Female
+R_5NvJVciUKDmiktv	Female
+R_3QMUG9a3vaML1Tf	Male
+```{r}
+#This is the script used for randomnly assigning gender to non-binary participants (read note above)
+#set.seed(123)
+
+#Get the IDs of Non-binary participants
+#nonbinary_ids <- data$qualtrics_ID[data$gender == "Non-binary"]
+#nonbinary_ids
+
+#Randomly assign 3 to Male, 2 to Female
+#new_assignments <- sample(c(rep("Male", 3), rep("Female", 2)))
+#assignment_log <- data.frame(qualtrics_ID = nonbinary_ids, assigned_gender = new_assignments)
+#assignment_log #shows which ID was reassigned to what
+
+# Apply the reassignment
+#data$gender[data$qualtrics_ID %in% nonbinary_ids] <- new_assignments
+
+#verify
+#table(data$gender)
+```
+
+
+### Prepare Likert items for analyses
+
+Convert Likert items to numeric values, perform transformations, and z-score
+```{r}
+# ── Convert Likert items to numeric values ─────────────────────────
+
+#Convert all outcome likert variables to numeric values
+likert_conversion <- c("Strongly disagree" = 1, "Somewhat disagree" = 2, 
+                       "Neither agree nor disagree" = 3, "Somewhat agree" = 4, "Strongly agree" = 5)
+data <- data %>%
+  mutate(across(narrtrans_1:narrtrans_5, ~ likert_conversion[as.character(.x)]),
+         across(characterid_1:characterid_8, ~ likert_conversion[as.character(.x)]),
+         across(aa_1:aa_5, ~ likert_conversion[as.character(.x)]))
+
+#Convert all covariate likert variables to numeric values
+likert_conversion_frequency <- c("Never" = 1, "1-2 times a year" = 2, 
+                                 "Several times a year" = 3, "Several times a month" = 4)
+data <- data %>%
+  mutate(realitytv_frequency = likert_conversion_frequency[as.character(realitytv_frequency)],
+         naturetv_frequency = likert_conversion_frequency[as.character(naturetv_frequency)],
+         fishing_frequency = likert_conversion_frequency[as.character(fishing_frequency)],
+         fish_consumption_frequency = likert_conversion_frequency[as.character(fish_consumption_frequency)])
+
+#convert watch more to numeric
+likert_conversion_watchmore <- c("Definitely not" = 1, "Probably not" = 2, "Probably yes" = 3, "Definitely yes" = 4)
+data <- data %>%
+  mutate(watch_more = likert_conversion_watchmore[as.character(watch_more)])
+
+#convert previous familiarity to numeric 
+likert_conversion_familiarity <- c("No, I have never heard of this show until now" = 1, "I have heard of the show, but I have never previously watched it" = 2,
+                                   "I have watched a few episodes of the show" = 3, "I have watched the show across multiple seasons" = 4)
+data <- data %>%
+  mutate(previous_familiarity = likert_conversion_familiarity[as.character(previous_familiarity)])
+
+
+# ── Transformations for non-normal items ─────────────────────────
+#See SI Appendix (Section 3.1) for details about skewness and kurtosis values of each Likert item
+data <- data %>%
+  mutate(
+    narrtrans_1 = log(narrtrans_1),      # right-skewed: log transformation
+    narrtrans_2 = exp(narrtrans_2)          # left-skewed: power transformation
+  )
+
+# ── z-score all Likert items ────────────────────
+#Creating a new column with the suffix _z for each Likert item to identify the z-score version
+data <- data %>%
+  mutate(across(narrtrans_1:narrtrans_5, ~ as.numeric(scale(.x)), .names = "{.col}_z"),
+         across(realitytv_frequency:naturetv_frequency, ~ as.numeric(scale(.x)), .names = "{.col}_z"),
+         across(characterid_1:characterid_8, ~ as.numeric(scale(.x)), .names = "{.col}_z"),
+         across(aa_1:aa_5, ~ as.numeric(scale(.x)), .names = "{.col}_z"),
+         fish_consumption_frequency_z = as.numeric(scale(fish_consumption_frequency)),
+         fishing_frequency_z = as.numeric(scale(fishing_frequency)),
+         watch_more_z = as.numeric(scale(watch_more)),
+         previous_familiarity_z = as.numeric(scale(previous_familiarity)),
+         trust_level_z = scale(trust_level) %>% as.numeric())
+```
+
+
+# Engagement, trust, and sentiment analyses 
+
+The analyses in this section correspond to the Results section “Shows produce divergent engagement, trust, and sentiment responses”. In the SI Appendix, further details of these methods are in section 2.1.
+
+### Type III ANOVA assessing impact of TV show and other covariates on interest in watching more of the show (watch_more)
+```{r}
+#Mean and standard deviation of watch_more_z by TV show
+data %>%
+  group_by(tv_show) %>%
+  summarise(
+    mean_watch_more = mean(watch_more_z, na.rm = TRUE),
+    sd_watch_more = sd(watch_more_z, na.rm = TRUE))
+
+###Linear model
+m_watchmore <- lm(watch_more_z ~ tv_show + previous_familiarity_z + age + gender + education_collapsed + ethnicity_collapsed, data=data) 
+
+###Test ANOVA assumptions
+#1. Multicollinearity (VIF)
+vif(m_watchmore) #all <2...passed
+
+#2. Normality of residuals (QQ plots)
+res_watchmore <- residuals(m_watchmore)
+ggplot(data.frame(res = res_watchmore), aes(sample = res_watchmore)) + stat_qq(size=0.8) + stat_qq_line(color = "red") + theme_minimal()
+#Distribution of residuals in QQ plot follows an approximately normal distribution...passed
+
+#3. Homogeneity of variance (Levene's test)
+m_watchmore_levene <-  lm(watch_more_z ~ tv_show, data = data)
+leveneTest(m_watchmore_levene) #F(1,398) = 16.221, p = 6.751e-05...did not pass...do normal Type 3 ANOVA, and integrate HC3 robust standard errors as nonparametric alternative
+
+
+###Type 3 ANOVA on linear mode
+anova_results <- Anova(m_watchmore, type = 3)
+
+anova_df <- as.data.frame(anova_results) #create anova results df
+anova_df$Source <- rownames(anova_df)
+anova_df$MS <- anova_df$`Sum Sq` / anova_df$Df #add mean squares
+eta_df <- as.data.frame(eta_squared(anova_results, partial = TRUE)) #add effect sizes
+eta_df$Source <- eta_df$Parameter 
+final_df <- dplyr::left_join(anova_df, eta_df, by = "Source") #merge effect sizes df with anova results df
+final_df <- final_df[, c("Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")] #order columns
+final_df <- final_df %>%
+  mutate(across(where(is.numeric), ~ round(., 3))) #round numeric columns to 3 places after the decimal
+final_df[is.na(final_df)] <- "" #make NA cells blank
+
+print(final_df)
+
+###HC3 robust standard errors
+result_watchmore <- coeftest(m_watchmore, vcov = vcovHC(m_watchmore, type = "HC3"))
+print(result_watchmore)
+
+anova_watchmore <- Anova(m_watchmore, vcov = vcovHC(m_watchmore, type = "HC3"), type = 3)
+print(anova_watchmore)
+```
+
+### Type III ANOVA assessing impact of TV show and other covariates on trust in the content of the show (trust_level)
+```{r}
+#Mean and standard deviation of trust_level_z by TV show
+data %>%
+  group_by(tv_show) %>%
+  summarise(
+    mean_trust_level = mean(trust_level_z, na.rm = TRUE),
+    sd_trust_level = sd(trust_level_z, na.rm = TRUE))
+
+###Linear model
+m_trust <- lm(trust_level_z ~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + previous_familiarity_z, data=data)
+
+###Test ANOVA assumptions
+#1. Multicollinearity (VIF)
+vif(m_trust) #all <2...passed
+
+#2. Normality of residuals (QQ plots)
+res_trust <- residuals(m_trust)
+ggplot(data.frame(res = res_trust), aes(sample = res_trust)) + stat_qq(size=0.8) + stat_qq_line(color = "red") + theme_minimal()
+#Distribution of residuals in QQ plot follows an approximately normal distribution...passed
+
+#3. Homogeneity of variance (Levene's test)
+m_trust_levene <-  lm(trust_level_z ~ tv_show, data = data)
+leveneTest(m_trust_levene) #F(1,398)=38.815, p = 1.187e-09...did not pass...do normal Type 3 ANOVA, and integrate HC3 robust standard errors as nonparametric alternative
+
+
+###Type 3 ANOVA on linear model
+anova_results <- Anova(m_trust, type = 3) 
+
+anova_df <- as.data.frame(anova_results) #create anova results df
+anova_df$Source <- rownames(anova_df)
+anova_df$MS <- anova_df$`Sum Sq` / anova_df$Df #add mean squares
+eta_df <- as.data.frame(eta_squared(anova_results, partial = TRUE)) #add effect sizes
+eta_df$Source <- eta_df$Parameter 
+final_df <- dplyr::left_join(anova_df, eta_df, by = "Source") #merge effect sizes df with anova results df
+final_df <- final_df[, c("Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")] #order columns
+final_df <- final_df %>%
+  mutate(across(where(is.numeric), ~ round(., 3))) #round numeric columns to 3 places after the decimal
+final_df[is.na(final_df)] <- "" #make NA cells blank
+
+print(final_df)
+
+###HC3 robust standard errors
+result_trust <- coeftest(m_trust, vcov = vcovHC(m_trust, type = "HC3"))
+print(result_trust)
+
+anova_trust <- Anova(m_trust, vcov = vcovHC(m_trust, type = "HC3"), type = 3)
+print(anova_trust)
+```
+
+
+### Causal mediation analysis 
+
+We examine whether trust in the television show mediated the effect of the show on interest in watching more
+```{r}
+# Step 1 — Model the mediator (trust_level_z ~ tv_show + covariates)
+# This tests whether tv_show predicts trust
+mediator_model <- lm(trust_level_z ~ tv_show + age + gender + education_collapsed + ethnicity_collapsed + previous_familiarity_z,
+                     data = data)
+anova(mediator_model) #tv show predicts trust - all good to proceed
+
+# Step 2 — Model the outcome (watch_more_z ~ tv_show + trust_level_z + covariates)
+# This tests whether trust predicts watch_more controlling for tv_show
+outcome_model <- lm(watch_more_z ~ tv_show + trust_level_z + age + gender + 
+                      education_collapsed + ethnicity_collapsed + previous_familiarity_z,
+                    data = data)
+
+# Step 3 — Run mediation analysis
+# treat = experimental condition (must be a character string of the column name)
+# mediator = mediator variable
+# boot = TRUE uses bootstrapping (recommended over parametric for mediation)
+# sims = number of bootstrap simulations (1000 minimum, 5000 for publication)
+set.seed(123) 
+mediation_results <- mediation::mediate(
+  mediator_model,
+  outcome_model,
+  treat    = "tv_show",
+  mediator = "trust_level_z",
+  boot     = TRUE,
+  sims     = 5000
+)
+
+summary(mediation_results)
+```
+
+
+### Sentiment analysis and visualization of word association tasks
+
+Participants were asked for three words they associate with “fish” before and after viewing the episode, and for three words they associate with the episode immediately after viewing. All words were categorized as positive, negative, or neutral. Then, a sentiment score was calculated for each participant for the “fish” words (pre- and post-viewing, respectively) and the “episode” words by subtracting the number of negative words from the number of positive words, dividing by the total number of words (3), and rescaling the resulting value from [−1, 1] to [0, 1], such that 0 indicates all negative words, 0.5 indicates a neutral or mixed response, and 1 indicates all positive words. The "data" CSV file that the code below references already has the per-participant sentiment scores as columns; see the 00_data_cleaning file for the code that calculated these sentiment scores. 
+
+
+Words associated with the episode
+```{r}
+#Mean and standard deviation of episode sentiment scores
+data %>%
+  group_by(tv_show) %>%
+  summarise(
+    mean_episode_sentiment = mean(episode_sentiment, na.rm = TRUE),
+    sd_episode_sentiment = sd(episode_sentiment, na.rm = TRUE))
+View(data)
+
+#Welch's t-test asssessing difference in episode sentiment between shows
+t_diff_ep <- t.test(episode_sentiment ~ tv_show, data = data)
+print(t_diff_ep)
+#Effect size
+cohens_d(episode_sentiment ~ tv_show, data = data)
+```
+
+Words associated with "fish" (asked pre-viewing and post-viewing the episode)
+```{r}
+##Paired t-test by show assessing pre/post difference in fish sentiment scores within each show
+#Blue Planet
+bp_data <- data[data$tv_show == "Blue Planet", ]
+t_bp <- t.test(bp_data$fish_sentiment_post, 
+               bp_data$fish_sentiment_pre, 
+               paired = TRUE)
+print(t_bp)
+cat("Cohen's d:", 
+    mean(bp_data$fish_sentiment_change, na.rm = TRUE) / 
+    sd(bp_data$fish_sentiment_change, na.rm = TRUE), "\n\n")
+
+#Wicked Tuna
+wt_data <- data[data$tv_show == "Wicked Tuna", ]
+t_wt <- t.test(wt_data$fish_sentiment_post, 
+               wt_data$fish_sentiment_pre, 
+               paired = TRUE)
+print(t_wt)
+cat("Cohen's d:", 
+    mean(wt_data$fish_sentiment_change, na.rm = TRUE) / 
+    sd(wt_data$fish_sentiment_change, na.rm = TRUE), "\n\n")
+
+#Welch's t-test assessing whether fish sentiment score change differs between shows
+t_diff_fish <- t.test(fish_sentiment_change ~ tv_show, data = data)
+print(t_diff_fish)
+#Effect size
+cohens_d(fish_sentiment_change ~ tv_show, data = data)
+
+#Welch's t-test assessing whether pre-viewing fish sentiment score differs between shows
+t_diff_fishpre <- t.test(fish_sentiment_pre ~ tv_show, data = data)
+print(t_diff_fishpre)
+#Effect size
+cohens_d(fish_sentiment_pre ~ tv_show, data = data)
+
+#Welch's t-test assessing whether post-viewing fish sentiment score differs between shows
+t_diff_fishpost <- t.test(fish_sentiment_post ~ tv_show, data = data)
+print(t_diff_fishpost)
+#Effect size
+cohens_d(fish_sentiment_post ~ tv_show, data = data)
+```
+
+
+# Rank choice analyses
+These are the analyses for the survey questions "The following items are potential motivators for protecting a diversity and abundance of fish in the ocean. Please rank these motivations in order of importance to you, with 1 being the most important and 4 being the least important"
+
+The four ranking items (and the name of their corresponding columns) are as follows:
+
+-I want to support the economic livelihoods of fishermen (ranking_fishermenlivelihood)
+
+-I want to protect ocean ecosystems because they are inherently valuable (ranking_inherentvalue)
+
+-I want to enjoy seeing a variety of animals in the ocean (ranking_enjoyanimals)
+
+-I want to buy and/or consume sustainably caught fish (ranking_buyfish)
+
+
+Calculate the mean and median rank for each experimental condition, and use Mann-Whitney U test to compare their rank distributions.
+```{r}
+# Define ranking items and readable labels
+ranking_cols <- c(
+  "ranking_fishermenlivelihood",
+  "ranking_inherentvalue",
+  "ranking_enjoyanimals",
+  "ranking_buyfish")
+
+item_labels <- c(
+  ranking_fishermenlivelihood = "Fishermen's Livelihoods",
+  ranking_inherentvalue       = "Inherent Value of Ecosystems",
+  ranking_enjoyanimals        = "Enjoy Seeing Animals",
+  ranking_buyfish             = "Buy/Consume Sustainable Fish")
+
+# Split into two groups
+bp <- data %>% filter(tv_show == "Blue Planet")
+wt <- data %>% filter(tv_show == "Wicked Tuna")
+```
+
+
+```{r}
+# STEP 1: Contingency Tables — frequency of each rank (1–4) per item, broken out by condition
+for (col in ranking_cols) {
+  cat("---", item_labels[col], "---\n")
+
+  freq_table <- data %>%
+    filter(!is.na(.data[[col]])) %>%
+    group_by(tv_show, rank = .data[[col]]) %>%
+    summarise(n = n(), .groups = "drop") %>%
+    pivot_wider(names_from = rank, values_from = n,
+                names_prefix = "Rank ", values_fill = 0) %>%
+    arrange(tv_show)
+
+  print(as.data.frame(freq_table))}
+
+# STEP 2: Mean and Median Rank by Condition
+
+summary_stats <- data %>%
+  pivot_longer(cols = all_of(ranking_cols),
+               names_to = "item", values_to = "rank") %>%
+  filter(!is.na(rank)) %>%
+  group_by(tv_show, item) %>%
+  summarise(
+    n      = n(),
+    mean   = round(mean(rank), 3),
+    median = median(rank),
+    sd     = round(sd(rank), 3),
+    .groups = "drop"
+  ) %>%
+  mutate(item = item_labels[item])
+
+print(as.data.frame(summary_stats))
+```
+
+
+```{r}
+# STEP 3: Mann-Whitney U Tests (one per ranking item) with effect size (r = Z / sqrt(N))
+
+# Bonferroni-corrected alpha for 4 comparisons
+alpha        <- 0.05
+alpha_adj    <- alpha / length(ranking_cols)
+
+mw_results <- data.frame()
+
+for (col in ranking_cols) {
+  bp_vals <- bp[[col]][!is.na(bp[[col]])]
+  wt_vals <- wt[[col]][!is.na(wt[[col]])]
+
+  test   <- wilcox.test(bp_vals, wt_vals, exact = FALSE)
+  N      <- length(bp_vals) + length(wt_vals)
+  Z      <- qnorm(test$p.value / 2)          # approximate Z from p
+  r_eff  <- abs(Z) / sqrt(N)                 # r effect size
+
+  sig <- ifelse(test$p.value < alpha_adj, "* (significant)", "ns")
+
+  cat(item_labels[col], "\n")
+  cat(sprintf("  W = %.1f,  p = %.4f  %s\n", test$statistic, test$p.value, sig))
+  cat(sprintf("  Effect size r = %.3f  (small<.1, medium<.3, large>=.5)\n\n",
+              r_eff))
+
+  mw_results <- rbind(mw_results, data.frame(
+    Item        = item_labels[col],
+    W           = round(test$statistic, 1),
+    p_value     = round(test$p.value, 4),
+    Significant = ifelse(test$p.value < alpha_adj, "Yes", "No"),
+    Effect_r    = round(r_eff, 3)))}
+print(mw_results, row.names = FALSE)
+```
+
+# Donation amount analysis
+```{r}
+#Create dataframe with only participants who donated
+data_donated <- data[data$donate_amount > 0, ]
+
+table(data_donated$tv_show) #how many participants per tv show donated
+
+###Linear model testing impact of tv show, donate recipient, and other demographic demographics on donation amount
+m_donation_amount <- lm(donate_amount ~ tv_show + donate_recipient + age + gender + education_collapsed + ethnicity_collapsed, data = data_donated)
+
+###Test ANOVA assumptions
+#1. Multicollinearity (VIF)
+vif(m_donation_amount) #all VIF<2...pased
+
+#2. Normality of residuals (QQ plots)
+res_donate <- residuals(m_donation_amount)
+ggplot(data.frame(res = res_donate), aes(sample = res_donate)) + stat_qq(size=0.8) + stat_qq_line(color = "red") + theme_minimal()
+#Distribution of residuals in QQ plot follows an approximately normal distribution...passed
+
+#3. Homogeneity of variance (Levene's test)
+m_donation_amount_levene1 <-  lm(donate_amount ~ tv_show, data = data_donated)
+leveneTest(m_donation_amount_levene1) #p=0.8567
+
+m_donation_amount_levene2 <-  lm(donate_amount ~ donate_recipient, data = data_donated)
+leveneTest(m_donation_amount_levene2) #p=0.2881
+#non-significant p values from Levene's test when testing model with either of the primary predictors...passed
+
+###Type 3 ANOVA on linear model
+anova_results <- Anova(m_donation_amount, type = 3)
+
+#combining all ANOVA results into dataframe:
+anova_df <- as.data.frame(anova_results)
+anova_df$Source <- rownames(anova_df)
+anova_df$MS <- anova_df$`Sum Sq` / anova_df$Df #mean squares
+eta_df <- as.data.frame(eta_squared(anova_results, partial = TRUE)) #effect size
+eta_df$Source <- eta_df$Parameter
+final_df <- dplyr::left_join(anova_df, eta_df, by = "Source") #join dataframes
+final_df <- final_df[, c("Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")] #reorder columns
+#round numeric columns to 3 places after the decimal, and make NA cells blank
+final_df <- final_df %>%
+  mutate(across(where(is.numeric), ~ round(., 3)))
+final_df[is.na(final_df)] <- ""
+
+print(final_df) 
+```
+
+# Construct-level analyses (pathway regression models and MG-SEM)
+
+### Prepare data for construct analyses
+
+Re-read in data, since the data preparation for the regression models and MG-SEM is slightly different than the data preparation for the prior ANOVAs and other analyses. The CSV file is the same, but we rename it data_model to avoid run issues. 
+```{r}
+data_model <- read.csv("data/final survey data - manuscript_r_input.csv",
+                 header=TRUE,
+                 stringsAsFactors=TRUE, 
+                 sep=",",
+                 na.strings="NA",
+                 dec=".",
+                 strip.white=TRUE)
+```
+
+Convert likert values to numeric values and z-score 
+```{r}
+#likert conversion for questions with 5-point agreement scale
+likert_conversion <- c("Strongly disagree" = 1, "Somewhat disagree" = 2, 
+                       "Neither agree nor disagree" = 3, "Somewhat agree" = 4, "Strongly agree" = 5)
+data_model <- data_model %>%
+  mutate(
+    across(narrtrans_1:narrtrans_5, ~ likert_conversion[as.character(.x)]),
+    across(aa_1:aa_5, ~ likert_conversion[as.character(.x)]),
+    across(characterid_1:characterid_8, ~ likert_conversion[as.character(.x)]),
+    across(fishpurchase_1:fishpurchase_5, ~ likert_conversion[as.character(.x)]))
+
+#likert conversion for "are you interested in watching more"
+likert_conversion_wm <- c("Definitely not" = 1, "Probably not" = 2, 
+                          "Probably yes" = 3, "Definitely yes" = 4)
+data_model <- data_model %>%
+  mutate(watch_more = likert_conversion_wm[as.character(watch_more)])
+
+#likert conversion for "do you have previous familiarity with this show"
+likert_conversion_pf <- c("No, I have never heard of this show until now" = 1, "I have heard of the show, but I have never previously watched it" = 2, "I have watched a few episodes of the show" = 3, "I have watched the show across multiple seasons" = 4)
+data_model <- data_model %>%
+  mutate(previous_familiarity = likert_conversion_pf[as.character(previous_familiarity)])
+
+#likert conversion for frequency related questions (realitytv_frequency; naturetv_frequency; fish consumption frequency; fishing_frequency)
+likert_conversion_frequency <- c("Never" = 1, "1-2 times a year" = 2, 
+                                 "Several times a year" = 3, "Several times a month" = 4)
+data_model <- data_model %>%
+  mutate(
+    realitytv_frequency = likert_conversion_frequency[as.character(realitytv_frequency)],
+    naturetv_frequency = likert_conversion_frequency[as.character(naturetv_frequency)],
+    fish_consumption_frequency = likert_conversion_frequency[as.character(fish_consumption_frequency)],
+    fishing_frequency = likert_conversion_frequency[as.character(fishing_frequency)])
+```
+
+Address reverse-coded likert items
+```{r}
+data_model <- data_model %>%
+  mutate(narrtrans_1 = 6 - narrtrans_1,
+         narrtrans_4 = 6 - narrtrans_4,
+         aa_2 = 6 - aa_2,
+         aa_3 = 6 - aa_3,
+         fishpurchase_2 = 6 - fishpurchase_2,
+         fishpurchase_3 = 6 - fishpurchase_3,
+         fishpurchase_4 = 6 - fishpurchase_4)
+```
+
+Collapse education and ethnicity categories 
+```{r}
+data_model <- data_model %>%
+  mutate(
+    education_collapsed = fct_collapse(as.factor(education),
+      "High school or less" = c("Some high school or less", "High school diploma or GED")),
+    ethnicity_collapsed = fct_lump_min(as.factor(ethnicity), min = 10, other_level = "Other"))
+```
+
+
+## Measurement Model 
+
+Build measurement model
+```{r}
+SEM_measurement <- '
+  merging          =~ characterid_1 + characterid_2
+  perspective      =~ characterid_3 + characterid_4
+  understanding    =~ characterid_5 + characterid_6
+  emotion          =~ characterid_7 + characterid_8
+  character_identification =~ merging + perspective + understanding + emotion
+
+  narrative_transportation =~ narrtrans_3 + narrtrans_5
+
+  attitude_hfr     =~ aa_1 + aa_2 + aa_3 + aa_4 + aa_5
+  attitude_episode =~ watch_more + episode_sentiment'
+```
+
+Test measurement model fit and get results
+```{r}
+SEM_fit <- sem(
+  SEM_measurement,
+  std.lv=TRUE,
+  missing = "fiml",
+  estimator = "MLR",
+  fixed.x   = FALSE,
+  data = data_model)
+
+summary(SEM_fit, standardized=TRUE, fit.measures=TRUE, rsquare=TRUE)
+#all fit indices of the measurement model are satisfied (see below): 
+#fit statistics: CFI and TLI > .90, RMSEA <.08, SRMR <.08. 
+#factor loadings: each item should have a factor loading (Std.all) >.40. If model fit is bad, you may drop items that stand out as lower than the other items for each variable
+```
+
+
+Running the measurement model with all 5 narrative transportation items to justify the exclusion of the lower-loading items
+```{r}
+SEM_measurement_NT <- '
+  merging          =~ characterid_1 + characterid_2
+  perspective      =~ characterid_3 + characterid_4
+  understanding    =~ characterid_5 + characterid_6
+  emotion          =~ characterid_7 + characterid_8
+  character_identification =~ merging + perspective + understanding + emotion
+
+  narrative_transportation =~ narrtrans_1 + narrtrans_2 + narrtrans_3 + narrtrans_4 + narrtrans_5
+
+  attitude_hfr     =~ aa_1 + aa_2 + aa_3 + aa_4 + aa_5
+  attitude_episode =~ watch_more + episode_sentiment'
+```
+
+```{r}
+SEM_fit_NT <- sem(
+  SEM_measurement_NT,
+  std.lv=TRUE,
+  missing = "fiml",
+  estimator = "MLR",
+  fixed.x   = FALSE,
+  data = data_model)
+
+summary(SEM_fit_NT, standardized=TRUE, fit.measures=TRUE, rsquare=TRUE)
+```
+narrtrans items 1, 2, and 4 were excluded from the final measurement model due to poor factor loadings on the narrative transportation latent construct in an initial model including all five items: narrtrans_1: λ = 0.217 ; narrtrans_2: λ = 0.305 ; narrtrans_4: λ = 0.495 (narrtrans_3 λ = 0.901; narrtrans_5 λ = 0.802). From this model, narrtrans_4 was borderline, so we ran another model that excluded narrtrans_1 and narrtrans_2 but kept narrtrans_3,4,5...the factor loading for narrtrans_4 was then λ = 0.356, while the factor loadings for narrtrans_3 = 0.934 and for narrtrans_5=0.830. We therefore had to drop narrtrans_3 (since it was below the λ > 0.4 threshold) and kept only narrtrans_3 and 5. 
+
+model fit with all 5 narrtrans items: CFI=0.883, RMSEA = 0.082, SRMR=0.076, TLI=0.861
+model fit with narrtrans_3,4,5: CFI=0.923, RMSEA = 0.070, SRMR=0.067, TLI=0.906
+model fit with narrtrans_3,5: CFI=0.934, RMSEA = 0.071, SRMR=0.066, TLI=0.918
+
+
+Reliability check for scales used in measurement model 
+```{r}
+#Cronbach alpha assessing reliability for character identification sub-constructs, character identification, and attitude towards human-fish relationships 
+alpha(data_model[, c("characterid_1", "characterid_2")])  # merging
+alpha(data_model[, c("characterid_3", "characterid_4")]) #perspective
+alpha(data_model[, c("characterid_5", "characterid_6")])  # understanding
+alpha(data_model[, c("characterid_7", "characterid_8")])  #emotion
+
+alpha(data_model[, c("aa_1", "aa_2", "aa_3", "aa_4", "aa_5")])  # attitude_hfr
+
+#Spearman-Brown assessing reliability for narrative transportation (since this construct only has 2 indicators, see SI Appendix for further detail)
+r_nt <- cor(data_model$narrtrans_3, data_model$narrtrans_5, use = "complete.obs")
+sb_nt <- (2 * r_nt) / (1 + r_nt)
+cat("Spearman-Brown reliability for NT:", round(sb_nt, 3))
+
+#Pearson correlation to assess reliability of attitude towards episode (since the 2 indicatos have very different scale formats, see SI Appendix for further detail)
+cor(data_model$watch_more, data_model$episode_sentiment, use = "complete.obs")
+```
+
+
+## Structural pathway analyses
+
+Extract factor scores from latent constructs in measurement model and add those columns to data (now there's columns named character_identification, etc)
+```{r}
+scores <- lavPredict(SEM_fit)
+data_scores <- cbind(data_model, scores)
+
+#z-score factor scores, and z-score other likert-scale covariates used in model
+data_scores <- data_scores %>%
+  mutate(across(merging:attitude_episode, ~ as.numeric(scale(.x)), .names = "{.col}_z"),
+         across(realitytv_frequency:naturetv_frequency, ~ as.numeric(scale(.x)), .names = "{.col}_z"),
+         fish_consumption_frequency_z = as.numeric(scale(fish_consumption_frequency)),
+         fishing_frequency_z = as.numeric(scale(fishing_frequency)))
+```
+
+Check correlation amongst latent constructs
+```{r}
+correlation_variables <- data_scores %>%
+  dplyr::select(attitude_episode,
+                character_identification,
+                narrative_transportation,
+                attitude_hfr)
+cor_matrix <- cor(correlation_variables, use = "complete.obs")
+cor_matrix
+
+#Create Pearson correlation matrix to visualize construct correlation
+cor_matrix <- cor(correlation_variables, use = "complete.obs", method = "pearson")
+```
+
+
+#### H1: narrative transportation → character identification
+```{r}
+###Build linear model
+m_1_covariates <- lm(character_identification_z ~ narrative_transportation_z * tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z, data = data_scores)
+
+#Model fit
+summary(m_1_covariates)
+
+###Test assumptions
+#1. Multicollinearity (VIF)
+vif(m_1_covariates) #all <2...passed
+
+#2. Normality of residuals (QQ plots)
+res_m1 <- residuals(m_1_covariates)
+ggplot(data.frame(res = res_m1), aes(sample = res_m1)) + stat_qq(size=0.8) + stat_qq_line(color = "red") + theme_minimal()
+#Distribution of residuals in QQ plot follows an approximately normal distribution...passed
+
+#3. Homoscedasticity (Breusch-Pagan test)
+bptest(m_1_covariates) #passed
+
+
+###Type 3 ANOVA on linear model
+anova_results <- Anova(m_1_covariates, type = 3)
+
+anova_df <- as.data.frame(anova_results)
+anova_df$Source <- rownames(anova_df)
+anova_df$MS <- anova_df$`Sum Sq` / anova_df$Df #mean squares
+eta_df <- as.data.frame(eta_squared(anova_results, partial = TRUE)) #effect size
+eta_df$Source <- eta_df$Parameter
+final_df <- dplyr::left_join(anova_df, eta_df, by = "Source") #join dataframes
+final_df <- final_df[, c("Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")] 
+final_df <- final_df %>%
+  mutate(across(where(is.numeric), ~ round(., 3)))
+final_df[is.na(final_df)] <- ""
+
+print(final_df)
+
+
+###Slope analysis of interactions
+emtrends(m_1_covariates, ~ tv_show, var = "narrative_transportation_z")
+
+#Visualize slope interactions
+nt_ci_slopes <- ggplot(data_scores, aes(x = narrative_transportation, y = character_identification, color = tv_show)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 2) +
+  labs(x = "Narrative Transportation Score", y = "Character Identification Score", color = "TV Show") +
+  scale_color_manual(values = c("Blue Planet" = "#378ADD",
+                                "Wicked Tuna" = "#D85A30"))+
+  theme_minimal() +
+  theme(axis.text       = element_text(size = 13, color = "black"),
+        axis.title       = element_text(size = 14, color = "black"),
+        legend.text       = element_text(size = 13),
+        legend.title       = element_text(size = 14))
+nt_ci_slopes
+```
+
+#### H2.1: Narrative transportation → attitude towards episode
+```{r}
+###Build linear model
+m_2.1_covariates <- lm(attitude_episode_z ~ narrative_transportation_z * tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z, data = data_scores)
+
+#Model fit
+summary(m_2.1_covariates)
+
+###Test assumptions
+#1. Multicollinearity (VIF)
+vif(m_2.1_covariates) #all <2...passed
+
+#2. Normality of residuals (QQ plots)
+res_m2.1 <- residuals(m_2.1_covariates)
+ggplot(data.frame(res = res_m2.1), aes(sample = res_m2.1)) + stat_qq(size=0.8) + stat_qq_line(color = "red") + theme_minimal()
+#Distribution of residuals in QQ plot follows an approximately normal distribution...passed
+
+#3. Homoscedasticity (Breusch-Pagan test)
+bptest(m_2.1_covariates) #BP = 61.654, df = 19, p-value = 2.113e-06 ... did not pass ... use HC3 robust ANOVA
+
+
+###Type 3 ANOVA on linear model
+anova_results <- Anova(m_2.1_covariates, type = 3)
+
+anova_df <- as.data.frame(anova_results)
+anova_df$Source <- rownames(anova_df)
+anova_df$MS <- anova_df$`Sum Sq` / anova_df$Df #mean squares
+eta_df <- as.data.frame(eta_squared(anova_results, partial = TRUE)) #effect size
+eta_df$Source <- eta_df$Parameter
+final_df <- dplyr::left_join(anova_df, eta_df, by = "Source") #join dataframes
+final_df <- final_df[, c("Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")] 
+final_df <- final_df %>%
+  mutate(across(where(is.numeric), ~ round(., 3)))
+final_df[is.na(final_df)] <- ""
+
+print(final_df)
+
+# HC3 robust ANOVA
+Anova(m_2.1_covariates, vcov = vcovHC(m_2.1_covariates, type = "HC3"), type = 3)
+
+###Slope analysis of interactions
+emtrends(m_2.1_covariates, ~ tv_show, var = "narrative_transportation_z")
+
+#Visualize slope interactions
+nt_attitudeepsiode_slopes <- ggplot(data_scores, aes(x = narrative_transportation, y = attitude_episode, color = tv_show)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 2) +
+  labs(x = "Narrative Transportation Score", y = "Attitude Towards Episode Score", color = "TV Show") +
+  scale_color_manual(values = c("Blue Planet" = "#378ADD",
+                                "Wicked Tuna" = "#D85A30"))+
+  theme_minimal() +
+  theme(axis.text       = element_text(size = 13, color = "black"),
+        axis.title       = element_text(size = 14, color = "black"),
+        legend.text       = element_text(size = 13),
+        legend.title       = element_text(size = 14))
+nt_attitudeepsiode_slopes
+```
+
+#### H2.2: Character identification → attitude towards episode
+```{r}
+###Build linear model
+m_2.2_covariates <- lm(attitude_episode_z ~ character_identification_z * tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z, data = data_scores)
+
+#Model fit
+summary(m_2.2_covariates)
+
+###Test assumptions
+#1. Multicollinearity (VIF)
+vif(m_2.2_covariates) #all <2...passed
+
+#2. Normality of residuals (QQ plots)
+res_m2.2 <- residuals(m_2.2_covariates)
+ggplot(data.frame(res = res_m2.2), aes(sample = res_m2.2)) + stat_qq(size=0.8) + stat_qq_line(color = "red") + theme_minimal()
+#Distribution of residuals in QQ plot follows an approximately normal distribution...passed
+
+#3. Homoscedasticity (Breusch-Pagan test)
+bptest(m_2.2_covariates) #BP = 50.726, df = 19, p-value = 0.0001024 ... did not pass ... HC3 robust ANOVA
+
+
+###Type 3 ANOVA on linear model
+anova_results <- Anova(m_2.2_covariates, type = 3)
+
+anova_df <- as.data.frame(anova_results)
+anova_df$Source <- rownames(anova_df)
+anova_df$MS <- anova_df$`Sum Sq` / anova_df$Df #mean squares
+eta_df <- as.data.frame(eta_squared(anova_results, partial = TRUE)) #effect size
+eta_df$Source <- eta_df$Parameter
+final_df <- dplyr::left_join(anova_df, eta_df, by = "Source") #join dataframes
+final_df <- final_df[, c("Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")] 
+final_df <- final_df %>%
+  mutate(across(where(is.numeric), ~ round(., 3)))
+final_df[is.na(final_df)] <- ""
+
+print(final_df)
+
+# HC3 robust ANOVA
+anova_results <- Anova(m_2.2_covariates, vcov = vcovHC(m_2.2_covariates, type = "HC3"), type = 3)
+anova_results
+
+###Slope analysis of interactions
+emtrends(m_2.2_covariates, ~ tv_show, var = "character_identification_z")
+
+#Visualize slope interactions
+ci_attitudeepsiode_slopes <- ggplot(data_scores, aes(x = character_identification, y = attitude_episode, color = tv_show)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 2) +
+  labs(x = "Character Identification Score", y = "Attitude Towards Episode Score", color = "TV Show") +
+  scale_color_manual(values = c("Blue Planet" = "#378ADD",
+                                "Wicked Tuna" = "#D85A30"))+
+  theme_minimal() +
+  theme(axis.text       = element_text(size = 13, color = "black"),
+        axis.title       = element_text(size = 14, color = "black"),
+        legend.text       = element_text(size = 13),
+        legend.title       = element_text(size = 14))
+ci_attitudeepsiode_slopes
+```
+
+
+#### H3.1: Attitude towards episode → attitude towards human-fish relationships
+```{r}
+###Build linear model
+m_3.1_covariates <- lm(attitude_hfr_z ~ attitude_episode_z * tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z + fish_consumption_frequency_z + fishing_frequency_z, data = data_scores)
+
+#get model fit
+summary(m_3.1_covariates)
+
+###Test assumptions
+#1. Multicollinearity (VIF)
+vif(m_3.1_covariates) #all <2...passed
+
+#2. Normality of residuals (QQ plots)
+res_m3.1 <- residuals(m_3.1_covariates)
+ggplot(data.frame(res = res_m3.1), aes(sample = res_m3.1)) + stat_qq(size=0.8) + stat_qq_line(color = "red") + theme_minimal() #passed
+
+#3. Homoscedasticity (reusch-Pagan test)
+bptest(m_3.1_covariates) #BP = 25.267, df = 21, p-value = 0.2358 ... passed
+
+
+###Type 3 ANOVA on linear model
+options(contrasts = c("contr.sum", "contr.poly"))
+anova_results <- Anova(m_3.1_covariates, type = 3)
+
+anova_df <- as.data.frame(anova_results)
+anova_df$Source <- rownames(anova_df)
+anova_df$MS <- anova_df$`Sum Sq` / anova_df$Df #mean squares
+eta_df <- as.data.frame(eta_squared(anova_results, partial = TRUE)) #effect size
+eta_df$Source <- eta_df$Parameter
+final_df <- dplyr::left_join(anova_df, eta_df, by = "Source") #join dataframes
+final_df <- final_df[, c("Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")] 
+final_df <- final_df %>%
+  mutate(across(where(is.numeric), ~ round(., 3)))
+final_df[is.na(final_df)] <- ""
+
+print(final_df)
+
+###Slope analysis of interactions
+emtrends(m_3.1_covariates, ~ tv_show, var = "attitude_episode_z")
+
+#Visualize slope of attitude_episode and attitude_hfr interaction per tv show
+episode_hfr_slopes <- ggplot(data_scores, aes(x = attitude_episode, y = attitude_hfr, color = tv_show)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 2) +
+  labs(x = "Attitude Towards Episode Score", y = "Human-Fish Relationship Attitude Score", color = "TV Show") +
+  scale_color_manual(values = c("Blue Planet" = "#378ADD",
+                                "Wicked Tuna" = "#D85A30"))+
+  theme_minimal() +
+  theme(
+    axis.text       = element_text(size = 13, color = "black"),
+    axis.title       = element_text(size = 14, color = "black"),
+    legend.text       = element_text(size = 13),
+    legend.title       = element_text(size = 14)
+  )
+episode_hfr_slopes
+```
+
+#### H3.2: Character identification → attitude towards human-fish relationships
+```{r}
+###Build linear model
+m_3.2_covariates <- lm(attitude_hfr_z ~ character_identification_z * tv_show + age + gender + education_collapsed + ethnicity_collapsed + realitytv_frequency_z + naturetv_frequency_z + fish_consumption_frequency_z + fishing_frequency_z, data = data_scores)
+
+#Model fit
+summary(m_3.2_covariates)
+
+###Test assumptions
+#1. Multicollinearity (VIF)
+vif(m_3.2_covariates) #all <2...passed
+
+#2. Normality of residuals (QQ plots)
+res_m3.2 <- residuals(m_3.2_covariates)
+ggplot(data.frame(res = res_m3.2), aes(sample = res_m3.2)) + stat_qq(size=0.8) + stat_qq_line(color = "red") + theme_minimal() #passed
+
+#3. Homoscedasticity (Breusch-Pagan test)
+bptest(m_3.2_covariates) #BP = 29.791, df = 21, p-value = 0.09628 ... passed
+
+
+###Type 3 ANOVA on linear model
+anova_results <- Anova(m_3.2_covariates, type = 3)
+
+anova_df <- as.data.frame(anova_results)
+anova_df$Source <- rownames(anova_df)
+anova_df$MS <- anova_df$`Sum Sq` / anova_df$Df #mean squares
+eta_df <- as.data.frame(eta_squared(anova_results, partial = TRUE)) #effect size
+eta_df$Source <- eta_df$Parameter
+final_df <- dplyr::left_join(anova_df, eta_df, by = "Source") #join dataframes
+final_df <- final_df[, c("Source", "Sum Sq", "Df", "MS", "F value", "Pr(>F)", "Eta2_partial")] 
+final_df <- final_df %>%
+  mutate(across(where(is.numeric), ~ round(., 3)))
+final_df[is.na(final_df)] <- ""
+
+print(final_df)
+
+###Slope analysis of interactions
+emtrends(m_3.2_covariates, ~ tv_show, var = "character_identification_z")
+
+#Visualize slope of character_identification and attitude_hfr interaction per tv show
+ci_hfr_slopes <- ggplot(data_scores, aes(x = character_identification, y = attitude_hfr, color = tv_show)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm", se = TRUE, linewidth = 2) +
+  labs(x = "Character Identification Score", y = "Human-Fish Relationship Attitude Score", color = "TV Show") +
+  scale_color_manual(values = c("Blue Planet" = "#378ADD",
+                                "Wicked Tuna" = "#D85A30"))+
+  theme_minimal() +
+  theme(
+    axis.text       = element_text(size = 13, color = "black"),
+    axis.title       = element_text(size = 14, color = "black"),
+    legend.text       = element_text(size = 13),
+    legend.title       = element_text(size = 14))
+ci_hfr_slopes
+```
+
+#### H4: Attitude Episode + Attitude Human-Fish Relationships → Petition Signage
+```{r}
+#Verify petition_sign is 0/1 numeric before GLM
+data_scores$petition_sign <- as.numeric(
+  data_scores$petition_sign == "yes")
+table(data_scores$petition_sign)
+
+#Run binary logistic regression model (glm) 
+m_4_covariates <- glm(petition_sign ~ (attitude_hfr_z + attitude_episode_z) * tv_show + age + gender + education_collapsed + ethnicity_collapsed + fish_consumption_frequency_z + fishing_frequency_z, data=data_scores, family = binomial)
+
+##Check model assumptions
+#1. Multicolinearity (VIF)
+vif(m_4_covariates) #passed
+
+#2. Linearity of continuous predictors with the log-odds (test with Box-Tidwell approach)
+data_scores_bt <- data_scores %>%
+  mutate(
+    att_ep_log    = attitude_episode_z * log(attitude_episode_z + abs(min(attitude_episode_z)) + 1),
+    att_hfr_log   = attitude_hfr_z * log(attitude_hfr_z + abs(min(attitude_hfr_z)) + 1),
+    fish_cons_log = fish_consumption_frequency_z * log(fish_consumption_frequency_z + abs(min(fish_consumption_frequency_z)) + 1),
+    fishing_log   = fishing_frequency_z * log(fishing_frequency_z + abs(min(fishing_frequency_z)) + 1))
+
+bt_fit <- glm(petition_sign ~ attitude_episode_z + attitude_hfr_z +
+                fish_consumption_frequency_z + fishing_frequency_z +
+                att_ep_log + att_hfr_log + fish_cons_log + fishing_log +
+                age + gender + education_collapsed + ethnicity_collapsed + tv_show,
+              data = data_scores_bt, family = binomial)
+summary(bt_fit)
+#non-significant p values of the _log variables confirm linearity of the log-odds for each continuous predictor.
+#results: all non-significant except fishing_log (p=0.026984) ... going to proceed normally since it's a modest violation and not a predictor of primary interest 
+
+
+#Overall model fit (Likelihood ratio test comparing the model to null)
+null_model <- glm(petition_sign ~ 1, 
+                  data = data_scores, 
+                  family = binomial)
+anova(null_model, m_4_covariates, test = "LRT")
+
+#Overall effect size of model (Nagelkerke R²) 
+PseudoR2(m_4_covariates, which = "Nagelkerke")
+
+
+#Likelihood ratio tests
+anova_results <- Anova(m_4_covariates, type = 2, test.statistic = "LR") 
+print(anova_results)
+
+#individual effect sizes (Odds ratios with 95% confidence intervals, and Wald p values extracted from summary()
+or_ci <- exp(cbind(OR = coef(m_4_covariates), confint(m_4_covariates)))
+p_vals <- summary(m_4_covariates)$coefficients[, 4]
+or_table <- data.frame(
+  Source   = rownames(or_ci),
+  OR       = round(or_ci[, "OR"], 3),
+  CI_lower = round(or_ci[, "2.5 %"], 3),
+  CI_upper = round(or_ci[, "97.5 %"], 3),
+  p        = round(p_vals, 3),
+  row.names = NULL)
+print(or_table)
+
+levels(data_scores$tv_show) #Wicked Tuna is the reference level
+
+
+##Visualize relationships between petition signage and attitude hfr (see SI Appendix: Figure S3, panel D)
+petition_hfrattitude_plot <- ggpredict(m_4_covariates, terms = c("attitude_hfr_z [all]", "tv_show")) |> plot(line_size = 2) +
+  labs(x = "Human-Fish Relationship Attitude Score",
+    y = "Predicted Probability of Signing Petition",
+    color = "TV Show",
+    fill = "TV Show") +
+  scale_y_continuous(limits = c(0, 0.7)) +
+  scale_color_manual(values = c("Blue Planet"  = "#378ADD",
+                                "Wicked Tuna"  = "#D85A30")) +
+  scale_fill_manual(values = c("Blue Planet"  = "#378ADD",
+                               "Wicked Tuna"  = "#D85A30")) +
+  theme_minimal() +
+  theme(
+    axis.text       = element_text(size = 13, color = "black"),
+    axis.title       = element_text(size = 14, color = "black"),
+    legend.text       = element_text(size = 13),
+    legend.title       = element_text(size = 14))
+petition_hfrattitude_plot
+
+##Visualize relationship between petition signage and attitude episode (see SI Appendix: Figure S3, panel E)
+petition_episodeattitude_plot <- ggpredict(m_4_covariates, terms = c("attitude_episode_z [all]", "tv_show")) |> plot(line_size = 2) +
+  labs(x = "Attitude Towards Episode Score",
+    y = "Predicted Probability of Signing Petition",
+    color = "TV Show",
+    fill = "TV Show") +
+  scale_y_continuous(limits = c(0, 0.7)) +
+  scale_color_manual(values = c("Blue Planet"  = "#378ADD",
+                                "Wicked Tuna"  = "#D85A30")) +
+  scale_fill_manual(values = c("Blue Planet"  = "#378ADD",
+                               "Wicked Tuna"  = "#D85A30")) +
+  theme_minimal() +
+  theme(
+    axis.text       = element_text(size = 13, color = "black"),
+    axis.title       = element_text(size = 14, color = "black"),
+    legend.text       = element_text(size = 13),
+    legend.title       = element_text(size = 14))
+petition_episodeattitude_plot
+```
+
+
+#### H5: Attitude Episode + Attitude Human-Fish Relationships + Petition Signage → Donation Choice
+
+```{r}
+#Note: We needed to combine the "Hispanic, Latinx, or Chicanx" ethnicity category and the "White or Caucasian,Hispanic, Latinx, or Chicanx" ethnicity category just for this model, because no "Hispanic, Latinx, or Chicanx" participants donated to GFWA and it's causing complete separation; we therefore create a new ethnicity variable called ethicity_model to preserve ethnicity_collapsed for other models
+
+levels(data_scores$ethnicity_model)[
+  levels(data_scores$ethnicity_model) %in% 
+  c("Hispanic, Latinx, or Chicanx", 
+    "White or Caucasian,Hispanic, Latinx, or Chicanx")
+] <- "Hispanic/Latinx/Chicanx (any)"
+
+table(data_scores$ethnicity_model, data_scores$donate_recipient) #verify collapse worked
+
+#Set reference category for donation choice to none
+data_scores$donate_recipient <- relevel(
+  as.factor(data_scores$donate_recipient),
+  ref = "none")
+
+#Set reference show to Blue Planet and set contrasts
+data_scores$tv_show <- relevel(factor(data_scores$tv_show), ref = "Blue Planet")
+contrasts(data_scores$tv_show) <- contr.treatment(2)
+
+
+#Run multinomial regression model
+m_5_covariates <- multinom(
+  donate_recipient ~ (attitude_episode_z + attitude_hfr_z + petition_sign) * tv_show + age + gender + ethnicity_model + education_collapsed + fish_consumption_frequency_z + fishing_frequency_z,
+  data   = data_scores,
+  method = "ML")
+
+
+#Predictor significance
+Anova(m_5_covariates, type = 2)
+
+
+#Coefficients, p-values, and RRRs
+z_scores <- summary(m_5_covariates)$coefficients / 
+            summary(m_5_covariates)$standard.errors
+p_values <- (1 - pnorm(abs(z_scores))) * 2
+round(p_values, 3)
+round(exp(coef(m_5_covariates)), 3)
+round(exp(confint(m_5_covariates)), 3)
+
+coefs    <- coef(m_5_covariates)
+ses      <- summary(m_5_covariates)$standard.errors
+z_scores <- coefs / ses
+p_vals   <- (1 - pnorm(abs(z_scores))) * 2
+ci       <- exp(confint(m_5_covariates))
+options(scipen = 999)
+rrr_table_bp <- map_dfr(rownames(coefs), ~ {
+  level <- .x
+  data.frame(
+    Level    = level,
+    Source   = colnames(coefs),
+    RRR      = round(exp(coefs[level, ]), 3),
+    CI_lower = round(ci[, "2.5 %", level], 3),
+    CI_upper = round(ci[, "97.5 %", level], 3),
+    p        = round(p_vals[level, ], 3),
+    row.names = NULL,
+    stringsAsFactors = FALSE)
+})
+
+print(rrr_table_bp) #this is the RRR table with Blue Planet II as the reference show
+
+
+###Double check levels for categorical variables
+# Ethnicity
+levels(data_scores$ethnicity_model)
+
+# Age
+levels(data_scores$age)
+
+# Gender
+levels(data_scores$gender)
+
+# Education
+levels(data_scores$education_collapsed)
+```
+
+Now, repeat the creation of the RRR table, except set the reference show to Wicked Tuna; the predictor significance stays the same, only the RRR table values will change. 
+```{r}
+#Set Wicked Tuna as reference
+data_scores$tv_show <- relevel(factor(data_scores$tv_show), ref = "Wicked Tuna")
+contrasts(data_scores$tv_show) <- contr.treatment(2)
+
+#Re-run multinomial regression model (wicked tuna as contrast show)
+m_5_covariates_wt <- multinom(
+  donate_recipient ~ (attitude_episode_z + attitude_hfr_z + petition_sign) * tv_show + age + gender + ethnicity_model + education_collapsed + fish_consumption_frequency_z + fishing_frequency_z,
+  data   = data_scores,
+  method = "ML")
+
+#Coefficients, p-values, and RRRs (RRR table for wicked tuna as contrast show)
+z_scores <- summary(m_5_covariates_wt)$coefficients / 
+            summary(m_5_covariates_wt)$standard.errors
+p_values <- (1 - pnorm(abs(z_scores))) * 2
+round(p_values, 3)
+round(exp(coef(m_5_covariates_wt)), 3)
+round(exp(confint(m_5_covariates_wt)), 3)
+
+coefs    <- coef(m_5_covariates_wt)
+ses      <- summary(m_5_covariates_wt)$standard.errors
+z_scores <- coefs / ses
+p_vals   <- (1 - pnorm(abs(z_scores))) * 2
+ci       <- exp(confint(m_5_covariates_wt))
+options(scipen = 999)
+rrr_table_wt <- map_dfr(rownames(coefs), ~ {
+  level <- .x
+  data.frame(
+    Level    = level,
+    Source   = colnames(coefs),
+    RRR      = round(exp(coefs[level, ]), 3),
+    CI_lower = round(ci[, "2.5 %", level], 3),
+    CI_upper = round(ci[, "97.5 %", level], 3),
+    p        = round(p_vals[level, ], 3),
+    row.names = NULL,
+    stringsAsFactors = FALSE)
+})
+
+print(rrr_table_wt) #this is the RRR table with Wicked Tuna as the reference show
+```
+
+
+Visualizations of relationship between attitude predictor variables and donation choice for H5. The two figures below are panels F and G in SI Appendix Figure S3. 
+
+
+Predicted probability of donation choice based on attitude towards episode, per TV show 
+```{r}
+#Prepare predicted probability data 
+pred_episode <- predictions(m_5_covariates,
+    newdata = datagrid(tv_show = c("Blue Planet", "Wicked Tuna"),
+                       attitude_episode_z = seq(-3, 3, by = 0.1)),
+    type = "probs")
+
+pred_episode <- pred_episode %>%
+  mutate(
+    conf.low  = pmax(conf.low, 0),
+    conf.high = pmin(conf.high, 1))
+
+#Plot model-predicted probabilities (with 95% CI) of donation choice (no donation, Fish Feel, GFWA) from the H5 multinomial logistic regression model (isolating attitude episode), holding covariates at their mean/reference levels
+donation_episodeattitude <- ggplot(pred_episode, aes(x = attitude_episode_z, y = estimate, 
+                      color = tv_show, fill = tv_show)) +
+  geom_line(linewidth = 2) +
+  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.2, color = NA) +
+  facet_wrap(~ group,
+             labeller = labeller(
+               group = c("FishFeel" = "Fish Feel Donation",
+                         "GFWA" = "GFWA Donation",
+                         "none" = "No Donation"))) +  
+  labs(x = "Attitude Towards Episode Score",
+       y = "Predicted Probability",
+       color = "TV Show", fill = "TV Show") +
+  theme_minimal() +
+  scale_color_manual(values = c("Blue Planet" = "#378ADD", "Wicked Tuna" = "#D85A30")) +
+  scale_fill_manual(values = c("Blue Planet" = "#378ADD", "Wicked Tuna" = "#D85A30")) +
+  coord_cartesian(ylim = c(0, 1)) +
+  theme(
+    axis.text       = element_text(size = 13, color = "black"),
+    axis.title       = element_text(size = 14, color = "black"),
+    legend.text       = element_text(size = 13),
+    legend.title       = element_text(size = 14),
+    strip.text = element_text(size = 14))
+
+donation_episodeattitude 
+```
+
+Predicted probability of donation choice based on attitude towards human-fish relationship, per TV show
+```{r}
+#Prepare predicted probability data 
+pred_hfr <- predictions(m_5_covariates,
+    newdata = datagrid(tv_show = c("Blue Planet", "Wicked Tuna"),
+                       attitude_hfr_z = seq(-3, 3, by = 0.1)),
+    type = "probs")
+
+pred_hfr <- pred_hfr %>%
+  mutate(
+    conf.low  = pmax(conf.low, 0),
+    conf.high = pmin(conf.high, 1)
+  )
+
+#Plot model-predicted probabilities (with 95% CI) of donation choice (no donation, Fish Feel, GFWA) from the H5 multinomial logistic regression model (isolating human-fish relationship attitude), holding covariates at their mean/reference levels
+donation_hfrattitude <- ggplot(pred_hfr, aes(x = attitude_hfr_z, y = estimate, 
+                      color = tv_show, fill = tv_show)) +
+  geom_line(linewidth = 2) +
+  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.2, color = NA) +
+  facet_wrap(~ group,
+             labeller = labeller(
+               group = c("FishFeel" = "Fish Feel Donation",
+                         "GFWA" = "GFWA Donation",
+                         "none" = "No Donation"))) +
+  labs(x = "Human-Fish Relationship Attitude Score",
+       y = "Predicted Probability",
+       color = "TV Show", fill = "TV Show") +
+  theme_minimal() + 
+  scale_color_manual(values = c("Blue Planet" = "#378ADD", "Wicked Tuna" = "#D85A30")) +
+  scale_fill_manual(values = c("Blue Planet" = "#378ADD", "Wicked Tuna" = "#D85A30")) +
+    coord_cartesian(ylim = c(0, 1)) +
+    theme(
+    axis.text       = element_text(size = 13, color = "black"),
+    axis.title       = element_text(size = 14, color = "black"),
+    legend.text       = element_text(size = 13),
+    legend.title       = element_text(size = 14),
+    strip.text = element_text(size = 14))
+
+donation_hfrattitude
+```
+
+
+## Measurement invariance testing
+
+Establishing configural, metric, and scalar invariance prior to MG-SEM
+
+```{r}
+#Configural invariance (same structure, all parameters free)
+fit_configural <- cfa(SEM_measurement,
+                      data      = data,
+                      group     = "tv_show",  
+                      std.lv    = TRUE,
+                      estimator = "MLR",
+                      missing   = "fiml",
+                      fixed.x   = FALSE)
+
+summary(fit_configural, standardized = TRUE, fit.measures = TRUE, rsquare = TRUE)
+
+#Metric invariance (loadings constrained equal)
+fit_metric <- cfa(SEM_measurement,
+                  data             = data,
+                  group            = "tv_show",
+                  group.equal      = "loadings",
+                  std.lv           = TRUE,
+                  estimator        = "MLR",
+                  missing          = "fiml",
+                  fixed.x          = FALSE)
+
+#Scalar invariance (loadings + intercepts constrained equal)
+fit_scalar <- cfa(SEM_measurement,
+                  data             = data,
+                  group            = "tv_show",
+                  group.equal      = c("loadings", "intercepts"),
+                  std.lv           = TRUE,
+                  estimator        = "MLR",
+                  missing          = "fiml",
+                  fixed.x          = FALSE)
+
+#Compare models
+fit_comparison <- compareFit(fit_configural, fit_metric, fit_scalar)
+summary(fit_comparison)
+```
+Full configural invariance achieved. Full metric invariance and full scalar invariance not achieved, will proceed with assessing partial metric and partial scalar invariance. 
+
+
+
+Achieving partial metric invariance:
+```{r}
+#Identify which loadings are non-variant and free most strongly non-variant variables sequentially until you have achieved partial metric invariance
+score_test <- lavTestScore(fit_metric, univariate = TRUE, cumulative = TRUE) #1.Find rows with p < 0.05 in the score test and note their label (eg p7) ; X2 — the chi-square improvement in model fit if this one constraint were freed. Larger = more improvement = more non-invariant.
+score_test
+#2. map parameters to variable names
+parTable(fit_metric) #3 Find those labels from #1 (eg p7) in the plabel column of parTable
+
+#Priority 1: Free if X2 > 10 and p < 0.001...I am freeing p11 (character_identification =~ understanding) and p12 (character_identification =~ emotion) and then will see if I achieved partial metric invariance before freeing more
+
+#Partial Metric Invariance Model (assess if freeing p11 and p12 enables the model to pass fit parameters: CFI, RMSEA, etc)
+fit_partial_metric <- cfa(SEM_measurement,
+                          data          = data,
+                          group         = "tv_show",
+                          group.equal   = "loadings",
+                          group.partial = c(
+                            "character_identification=~emotion",
+                            "character_identification=~understanding"
+                          ),
+                          std.lv        = TRUE,
+                          estimator     = "MLR",
+                          missing       = "fiml",
+                          fixed.x       = FALSE)
+
+summary(fit_partial_metric, fit.measures = TRUE, standardized = TRUE)
+
+#Compare partial metric invariance model to configural invariance model
+fit_comparison_partial <- compareFit(fit_configural, fit_partial_metric)
+summary(fit_comparison_partial)
+#all fit indices for partial metric invariance model are within threshold on their own
+#difference in fit indices are within threshold (different in fit indicies: cfi.robust < 0.010)
+#Partial metric invariance is confirmed
+```
+
+
+Achieving partial scalar invariance (same process as metric invariance):
+```{r}
+score_test_scalar <- lavTestScore(fit_scalar, 
+                                  univariate = TRUE,
+                                  cumulative = TRUE)
+score_test_scalar #free p61 and p62 ... then p53 and p54
+parTable(fit_scalar) #p61 = narrtrans_3 ~1 ; p62 = narrtrans_5 ~1 ; p53=characterid_1 ~1 ; p54=characterid_2 ~1
+
+#Partial scalar invariance model
+fit_partial_scalar <- cfa(SEM_measurement,
+                              data          = data,
+                              group         = "tv_show",
+                              group.equal   = c("loadings", "intercepts"),
+                              group.partial = c(
+                                # Non-invariant loadings from metric stage
+                                "character_identification=~emotion",
+                                "character_identification=~understanding",
+                                # Non-invariant intercepts from scalar stage
+                                "narrtrans_3 ~1",
+                                "narrtrans_5~1",
+                                "characterid_1 ~1",
+                                "characterid_2 ~1"
+                              ),
+                              std.lv        = TRUE,
+                              estimator     = "MLR",
+                              missing       = "fiml",
+                              fixed.x       = FALSE)
+summary(fit_partial_scalar, fit.measures = TRUE, standardized = TRUE)
+
+
+#Compare all three invariance models
+fit_comparison_scalar <- compareFit(fit_configural, fit_partial_metric, fit_partial_scalar)
+summary(fit_comparison_scalar)
+#change in CFI is -0.006 which is within the <0.010 parameter, and other parameters pass as well
+#Partial Scalar Invariance confirmed
+```
+
+
+## Multi-Group Structural Equation Model (MG-SEM)
+
+Run the final MG-SEM. The motivation behind the group-specific residual covariances, and the freed structural pathway, are explained below. 
+```{r}
+SEM <- '
+  # Measurement Model
+  merging          =~ characterid_1 + characterid_2
+  perspective      =~ characterid_3 + characterid_4
+  understanding    =~ characterid_5 + characterid_6
+  emotion          =~ characterid_7 + characterid_8
+  character_identification =~ merging + perspective + understanding + emotion
+  narrative_transportation =~ narrtrans_3 + narrtrans_5
+  attitude_hfr     =~ aa_1 + aa_2 + aa_3 + aa_4 + aa_5
+  attitude_episode =~ watch_more + episode_sentiment
+
+  # Structural Model
+  character_identification ~ narrative_transportation
+  attitude_episode ~ character_identification
+  attitude_hfr ~ attitude_episode + character_identification
+  
+  # Group-specific residual covariances
+  emotion ~~ c(0, NA) * attitude_episode
+  narrtrans_3 ~~ c(0, NA) * attitude_hfr
+'
+```
+
+Test MG-SEM fit and produce results
+```{r}
+SEM_fit <- sem(
+  SEM,
+  data          = data_model,
+  group         = "tv_show",
+  group.equal   = c("loadings", "intercepts", "regressions"),
+  group.partial = c(
+    # Non-invariant loadings from metric stage
+    "character_identification=~emotion",
+    "character_identification=~understanding",
+    # Non-invariant intercepts from scalar stage
+    "narrtrans_3 ~1",
+    "narrtrans_5~1",
+    "characterid_1 ~1",
+    "characterid_2 ~1",
+    # Freed regression path
+    "attitude_hfr~attitude_episode"
+  ),
+  std.lv        = TRUE,
+  estimator     = "MLR",
+  missing       = "fiml",
+  fixed.x       = FALSE
+)
+
+summary(SEM_fit, 
+        standardized = TRUE, 
+        fit.measures = TRUE, 
+        rsquare      = TRUE)
+```
+
+
+Now, we provide the empirical reasoning and confirmation for the inclusion of the group-specific residual covariances and freed structural pathway. 
+First, creating a baseline SEM that does not include the group-specific residual covariances or freed structural pathway. 
+```{r}
+SEM_baseline <- '
+  # Measurement Model
+  merging          =~ characterid_1 + characterid_2
+  perspective      =~ characterid_3 + characterid_4
+  understanding    =~ characterid_5 + characterid_6
+  emotion          =~ characterid_7 + characterid_8
+  character_identification =~ merging + perspective + understanding + emotion
+  narrative_transportation =~ narrtrans_3 + narrtrans_5
+  attitude_hfr     =~ aa_1 + aa_2 + aa_3 + aa_4 + aa_5
+  attitude_episode =~ watch_more + episode_sentiment
+
+  # Structural Model
+  character_identification ~ narrative_transportation
+  attitude_episode ~ character_identification
+  attitude_hfr ~ attitude_episode + character_identification
+'
+```
+
+Fit of baseline SEM
+```{r}
+SEM_fit_baseline <- sem(
+  SEM_baseline,
+  data          = data_model,
+  group         = "tv_show",
+  group.equal   = c("loadings", "intercepts", "regressions"),
+  group.partial = c(
+    # Non-invariant loadings from metric stage
+    "character_identification=~emotion",
+    "character_identification=~understanding",
+    # Non-invariant intercepts from scalar stage
+    "narrtrans_3 ~1",
+    "narrtrans_5~1",
+    "characterid_1 ~1",
+    "characterid_2 ~1"
+  ),
+  std.lv        = TRUE,
+  estimator     = "MLR",
+  missing       = "fiml",
+  fixed.x       = FALSE)
+```
+
+Freeing attitude_hfr~attitude_episode pathway (based on theoretical motivation and empirical confirmation) and then comparing the model fit with freed pathway vs without freed pathway
+```{r}
+SEM_fit_freed <- sem(
+  SEM_baseline,
+  data          = data_model,
+  group         = "tv_show",
+  group.equal   = c("loadings", "intercepts", "regressions"),
+  group.partial = c(
+    # Non-invariant loadings from metric stage
+    "character_identification=~emotion",
+    "character_identification=~understanding",
+    # Non-invariant intercepts from scalar stage
+    "narrtrans_3 ~1",
+    "narrtrans_5~1",
+    "characterid_1 ~1",
+    "characterid_2 ~1",
+    # Freed regression path
+    "attitude_hfr~attitude_episode"
+  ),
+  std.lv        = TRUE,
+  estimator     = "MLR",
+  missing       = "fiml",
+  fixed.x       = FALSE
+)
+
+#Comparing model fit with vs without freed pathway
+lavTestLRT(SEM_fit_freed, SEM_fit_baseline) 
+#strongly significant result, showing that freeing that pathway is justified (model is significantly better with pathway freed)
+```
+
+Including group-specific residual covariances to improved model fit based on theoretical motivation and modification indices, and confirmed empirically
+```{r}
+#Modification indices from fit of SEM (with freed regression pathway)
+modindices(SEM_fit_freed, sort. = TRUE, maximum.number = 15)
+```
+
+Formal test confirming that including the selected group-specific residual covariances (selected based on modindices) improve fit
+```{r}
+#Assess fit of SEM that includes the freed regression pathway but does not include the group-specific residual covariances (essentially a new "baseline" SEM) 
+SEM_fit_baseline2 <- sem(
+  SEM_baseline, #does not include group-specific residual covariances (see above)
+  data          = data_model,
+  group         = "tv_show",
+  group.equal   = c("loadings", "intercepts", "regressions"),
+  group.partial = c(
+    # Non-invariant loadings from metric stage
+    "character_identification=~emotion",
+    "character_identification=~understanding",
+    # Non-invariant intercepts from scalar stage
+    "narrtrans_3 ~1",
+    "narrtrans_5~1",
+    "characterid_1 ~1",
+    "characterid_2 ~1",
+    #additionally freed regression path
+    "attitude_hfr~attitude_episode"
+  ),
+  std.lv        = TRUE,
+  estimator     = "MLR",
+  missing       = "fiml",
+  fixed.x       = FALSE)
+
+#Formal test comparing the baseline SEM vs. the SEM that includes group-specific residual covariances
+lavTestLRT(SEM_fit, SEM_fit_baseline2)
+#Confirms that including the residual covariances significantly improves model 
+```
+
+
+Formally test whether freeing the character identification -> attitude_hfr regression pathway improves model fit (theoretically motivated as an additional exploratory analysis)
+```{r}
+# Test whether CI -> attitude_hfr path differs between groups
+SEM_fit_CIHFR_freed <- sem(
+  SEM,
+  data          = data_model,
+  group         = "tv_show",
+  group.equal   = c("loadings", "intercepts", "regressions"),
+  group.partial = c(
+    "character_identification=~emotion",
+    "character_identification=~understanding",
+    "narrtrans_3 ~1",
+    "narrtrans_5~1",
+    "characterid_1 ~1",
+    "characterid_2 ~1",
+    "attitude_hfr~attitude_episode",
+    "attitude_hfr~character_identification"  # additionally freed
+  ),
+  std.lv        = TRUE,
+  estimator     = "MLR",
+  missing       = "fiml",
+  fixed.x       = FALSE
+)
+
+lavTestLRT(SEM_fit_CIHFR_freed, SEM_fit)
+#freeing this pathway does not improve model fit (p = 0.7073)
+```
