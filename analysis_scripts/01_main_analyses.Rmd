@@ -5,7 +5,8 @@ date: "2026-08-20"
 output: html_document
 ---
 
-This file contains the code for the analyses described in the main text of the manuscript. Following data loading and preparation, this file includes the engagement, trust, and sentiment analyses; rank choice analyses; donation amount analyses; and the construct-level analyses (regressions of hypothesized pathways and Multi Group SEM). 
+This file contains the code for the analyses described in the main text of the manuscript. 
+Following data loading and preparation, this file includes the engagement, trust, and sentiment analyses; rank choice analyses; donation amount analyses; and the construct-level analyses (regressions of hypothesized pathways and Multi Group SEM). 
 
 
 # Data Loading and Preparation
