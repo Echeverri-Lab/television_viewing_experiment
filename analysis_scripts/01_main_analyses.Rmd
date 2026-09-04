@@ -1571,9 +1571,9 @@ lavTestLRT(SEM_fit, SEM_fit_baseline2)
 ```
 
 
-Formally test whether freeing the character identification -> attitude_hfr regression pathway improves model fit (theoretically motivated as an additional exploratory analysis)
+Test whether freeing the character identification -> attitude_hfr regression pathway improves model fit over a model with no regression paths freed
 ```{r}
-# Test whether CI -> attitude_hfr path differs between groups
+#MG-SEM with attitude_hfr~character_identification freed (and attitude_hfr~attitude_episode NOT freed)
 SEM_fit_CIHFR_freed <- sem(
   SEM,
   data          = data_model,
@@ -1595,6 +1595,52 @@ SEM_fit_CIHFR_freed <- sem(
   fixed.x       = FALSE
 )
 
-lavTestLRT(SEM_fit_CIHFR_freed, SEM_fit)
-#freeing this pathway does not improve model fit (p = 0.7073)
+#MG-SEM with no regression paths freed
+SEM_fit_none_freed <- sem(
+  SEM,
+  data          = data_model,
+  group         = "tv_show",
+  group.equal   = c("loadings", "intercepts", "regressions"),
+  group.partial = c(
+    "character_identification=~emotion",
+    "character_identification=~understanding",
+    "narrtrans_3 ~1",
+    "narrtrans_5~1",
+    "characterid_1 ~1",
+    "characterid_2 ~1"
+  ),
+  std.lv        = TRUE,
+  estimator     = "MLR",
+  missing       = "fiml",
+  fixed.x       = FALSE
+)
+
+lavTestLRT(SEM_fit_CIHFR_freed, SEM_fit_none_freed)
+```
+
+Testing if freeing both pathways is a better fit than freeing either attitude_hfr~character_identification or attitude_hfr~attitude_episode individually
+```{r}
+SEM_fit_both_freed <- sem(
+  SEM,
+  data          = data_model,
+  group         = "tv_show",
+  group.equal   = c("loadings", "intercepts", "regressions"),
+  group.partial = c(
+    "character_identification=~emotion",
+    "character_identification=~understanding",
+    "narrtrans_3 ~1",
+    "narrtrans_5~1",
+    "characterid_1 ~1",
+    "characterid_2 ~1",
+    "attitude_hfr~attitude_episode",
+    "attitude_hfr~character_identification"
+  ),
+  std.lv        = TRUE,
+  estimator     = "MLR",
+  missing       = "fiml",
+  fixed.x       = FALSE
+)
+
+lavTestLRT(SEM_fit_CIHFR_freed, SEM_fit_both_freed)
+lavTestLRT(SEM_fit, SEM_fit_both_freed) 
 ```
