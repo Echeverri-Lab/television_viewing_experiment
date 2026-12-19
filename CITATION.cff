@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite the article."
+title: "Analysis code for: Entertainment television and a wildlife documentary produce equal engagement but opposite conservation behavior"
+type: software
+license: MIT
+repository-code: "https://github.com/Echeverri-Lab/television_viewing_experiment"
+authors:
+  - family-names: Boren
+    given-names: Alexandra
+  - family-names: Veríssimo
+    given-names: Diogo
+  - family-names: Niesner
+    given-names: Chase A.
+  - family-names: Zhao
+    given-names: Jiaying
+  - family-names: Ara
+    given-names: Nicolas
+  - family-names: Echeverri
+    given-names: Alejandra
+preferred-citation:
+  type: article
+  title: "Entertainment television and a wildlife documentary produce equal engagement but opposite conservation behavior"
+  authors:
+    - family-names: Boren
+      given-names: Alexandra
+    - family-names: Veríssimo
+      given-names: Diogo
+    - family-names: Niesner
+      given-names: Chase A.
+    - family-names: Zhao
+      given-names: Jiaying
+    - family-names: Ara
+      given-names: Nicolas
+    - family-names: Echeverri
+      given-names: Alejandra
+  status: submitted

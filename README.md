@@ -1,20 +1,113 @@
 # Entertainment television and a wildlife documentary produce equal engagement but opposite conservation behavior
 
+Analysis code for:
 
-This repository contains the code for the analyses in the manuscript "Character identification drives divergent conservation attitudes and identity-consistent behavioral cascades in a television-viewing experiment". 
+> Boren, A., Veríssimo, D., Niesner, C. A., Zhao, J., Ara, N. & Echeverri, A. *Entertainment television and a wildlife documentary produce equal engagement but opposite conservation behavior.* Manuscript submitted to *Nature Human Behaviour*.
 
-## Abstract
-Entertainment media reaches billions of people and shapes how they understand the natural world, yet its consequences for real conservation behavior remain largely untested. Because mainstream entertainment often reaches broader audiences than conservation documentaries, it may shape pro-wildlife attitudes and behaviors as powerfully as explicitly educational media. In a preregistered experiment, we randomly assigned participants (n=400) to view an episode of a wildlife conservation documentary (Blue Planet II) or a commercial fishing reality television program (Wicked Tuna), both portraying the same marine domain through opposing narratives. Using multi-group structural equation modeling, we show that the front end of narrative persuasion operated equivalently across programs: narrative transportation predicted character identification, which predicted attitude toward the episode, and identification extended even to non-charismatic fish. This shared engagement then diverged sharply at attitude formation: greater engagement with Wicked Tuna produced a more instrumental view of human-fish relationships, whereas Blue Planet II did not. These attitudinal effects were associated with a divergence in behavior. Signing a program-congruent petition, rather than the experimental condition itself, most strongly predicted which charity participants donated real money to, consistent with a small public commitment channeling a narrative-induced identity into costly action. Notably, pro-fish attitudes mobilized donations most strongly among viewers whose media was not already conservation-branded. Narrative engagement therefore carries limited intrinsic conservation valence, and its effects depend on the protagonist and perspective an audience is given. Reaching non-self-selected audiences through identity-matched entertainment may yield larger behavioral gains than intensifying appeals to audiences already primed toward conservation.
+In a preregistered experiment ([AsPredicted #p836-2yr7](https://aspredicted.org/p836-2yr7.pdf)), 400 U.S. adults recruited through Prolific were randomly assigned to watch an episode of a wildlife documentary (*Blue Planet II*, n = 201) or a commercial-fishing reality programme (*Wicked Tuna*, n = 199). We measured narrative transportation, character identification, attitudes toward the episode and toward human–fish relationships, petition signing, and real donations, and modelled the pathways between them with regressions and a multi-group structural equation model (MG-SEM).
 
-## Analysis
-All analysis scripts are publicly available in the folder named "analysis_scripts" as .Rmd files.
+## Repository contents
 
-The file "01_main_analyses.Rmd" contains analyses included in the main text of the manuscript. 
+```
+.
+├── analysis_scripts/
+│   ├── 01_main_analyses.Rmd   # analyses reported in the main text
+│   └── 02_SI_analyses.Rmd     # analyses reported in the Supplementary Information
+├── data/
+│   └── README.md              # how to obtain the data, expected file names, variable descriptions
+├── run_all.R                  # renders both analysis files into output/
+├── renv.lock                  # exact R and package versions used to verify the code
+├── television_viewing_experiment.Rproj
+├── CITATION.cff
+└── LICENSE
+```
 
-The file "02_SI_analyses.Rmd" contains analyses included in the SI Appendix. 
+### Where each result comes from
 
-## Data Availability
-The data used in this study are not publicly available due to participant confidentiality requirements under the University of California, Berkeley Institutional Review Board (Committee for Protection of Human Subjects / Office for Protection of Human Subjects; protocol 2025-04-18535). De-identified data may be available from the corresponding author upon reasonable request and subject to a data use agreement. 
+| Manuscript section | File | Section of the file |
+|---|---|---|
+| Engagement, trust and sentiment (Results; SI 2.1, Tables S5–S6) | `01_main_analyses.Rmd` | *Engagement, trust, and sentiment analyses* |
+| Ranking of motivations for protecting fish (Table S11) | `01_main_analyses.Rmd` | *Rank choice analyses* |
+| Donation amounts (Tables S12–S13) | `01_main_analyses.Rmd` | *Donation amount analysis* |
+| Measurement model and reliability (Methods; SI 2.2) | `01_main_analyses.Rmd` | *Measurement Model* |
+| Hypothesised pathways H1–H5 (Results; Tables S7–S10; Fig. S4) | `01_main_analyses.Rmd` | *Structural pathway analyses* |
+| Measurement invariance and MG-SEM (Results; Fig. 5; Tables S14–S18) | `01_main_analyses.Rmd` | *Measurement invariance testing*, *Multi-Group Structural Equation Model* |
+| Data preparation: skew, kurtosis and transformations (Table S19) | `02_SI_analyses.Rmd` | *Data loading and preparation for Likert analyses* |
+| Item-level ANOVAs, MANOVAs and ordinal regressions (Tables S20–S23) | `02_SI_analyses.Rmd` | *Type III ANOVA and MANOVA…*, *Ordinal regression analyses…* |
+| Sentiment scores for the word-association tasks | `02_SI_analyses.Rmd` | *Calculating sentiment scores for word association tasks* |
+
+Code for the remaining display items (the word clouds in Figs. S2–S3, the Likert plots in Figs. S6–S9, the Sankey diagram in Fig. 4) and for the pilot power analysis and the qualitative coding (Table S24) is being consolidated into this repository.
+
+## Data availability
+
+Data are available from the University of California Berkeley and are stored in the Department of Environmental Science, Policy and Management following the guidelines of the Institutional Review Board for researchers who meet the criteria for access to behavioral and social science data. Contact the authors for information regarding access.
+
+To ask about access, contact the corresponding author, Alejandra Echeverri (ale.echeverri@berkeley.edu). No participant data are in this repository or its history. [`data/README.md`](data/README.md) describes the three files and every variable, so the code can be read without the data.
+
+## Ethics
+
+The study was approved by the University of California, Berkeley Committee for Protection of Human Subjects (protocol 2025-04-18535). Participants gave informed consent online. The study used incomplete disclosure (the petitions were created for the study), and participants could request a debriefing that explained this.
+
+## Reproducing the analyses
+
+1. Install R (the code was verified with R 4.3.3) and, optionally, RStudio.
+2. Clone this repository and place the three data files in `data/` with the names given in `data/README.md`.
+3. Install the packages. To get the exact versions used to verify the code, run this from the repository root (it installs into a project library and leaves your other R projects untouched):
+
+   ```r
+   install.packages("renv")
+   renv::activate()   # then restart R in the repository folder
+   renv::restore()
+   ```
+
+   Or install the current CRAN versions of the packages listed in `run_all.R`.
+4. From the repository root, run:
+
+   ```sh
+   Rscript run_all.R
+   ```
+
+   This knits both `.Rmd` files to HTML in `output/` and writes `output/sessionInfo.txt`. Each file takes a few minutes; the causal mediation analysis (5,000 bootstrap draws) is the slowest step.
+
+   You can also open `television_viewing_experiment.Rproj` in RStudio and knit either `.Rmd` file directly; file paths are resolved from the project root with the [here](https://here.r-lib.org/) package.
+
+Random seeds are fixed where results depend on them (`set.seed(123)` before the mediation bootstrap).
+
+### Verification
+
+Both files were knitted top to bottom on 19 December 2026 with R 4.3.3 and the package versions in `renv.lock`. Spot checks against the manuscript:
+
+| Result | Manuscript | Reproduced |
+|---|---|---|
+| Effect of show on interest in watching more | F(1,383) = 44.44 | 44.44 |
+| Effect of show on trust | F(1,383) = 59.64, ηp² = .135 | 59.64, .135 |
+| H1: narrative transportation → character identification | F(1,380) = 362.97 | 362.97 |
+| H3.2: identification × show interaction | F(1,378) = 16.08 | 16.08 |
+| H4: petition signing, LR test | χ²(2) = 35.04 | 35.04 |
+| MG-SEM freed path, Blue Planet II | β = .01, p = .943 | .014, .943 |
+| MG-SEM freed path, Wicked Tuna | β = −.69, p = .018 | −.688, .018 |
+
+### Changes from the development version
+
+To make the files knit from top to bottom on a clean machine, the following changes were made to the authors' working scripts. None changes a model specification.
+
+- Data are read with project-relative paths (`here::here("data", …)`) instead of absolute paths.
+- `options(contrasts = c("contr.sum", "contr.poly"))` is set once at the top of `01_main_analyses.Rmd`. In the working script it was set part-way through, so the Type III tests for H1–H2.2 depended on the order in which chunks had been run; set at the top, the knitted file reproduces the values in the manuscript.
+- An interactive `View()` call, which stops knitting, is commented out.
+- Two objects that were used but not created in the scripts are now defined: `ethnicity_model` (H5, initialised from `ethnicity_collapsed` before the categories are merged as described in the code) and `sw` (Shapiro–Wilk test in the sustainable-fish-purchasing assumption checks).
+- `library(patchwork)` is loaded in `02_SI_analyses.Rmd`, which uses `wrap_plots()`.
+- H5 prediction plots attach the prediction grid explicitly, because `marginaleffects` ≥ 1.0 can omit those columns from its output.
+- The response identifiers of participants whose gender was reassigned are no longer listed in the code; the record is kept with the restricted data.
+
+## Citation
+
+If you use this code, please cite the article (see `CITATION.cff`).
+
+## License
+
+Code is released under the MIT License (see `LICENSE`).
 
 ## Contact
-Contact aboren@stanford.edu with questions about this repository. 
+
+Alexandra Boren (aboren@stanford.edu) — questions about the code
+Alejandra Echeverri (ale.echeverri@berkeley.edu) — corresponding author and data requests

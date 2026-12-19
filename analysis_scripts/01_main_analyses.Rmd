@@ -31,8 +31,13 @@ library(marginaleffects)
 library(irr)
 library(mediation)
 
+# Sum-to-zero contrasts for all Type III ANOVAs. In the original script this option was set
+# part-way through (H3.1 chunk), so results for H1-H2.2 depended on the order chunks were run.
+# Setting it here reproduces the values reported in the manuscript when the file is knitted top to bottom.
+options(contrasts = c("contr.sum", "contr.poly"))
+
 #load data 
-data <- read.csv("data/final survey data - manuscript_r_input.csv",
+data <- read.csv(here::here("data", "final survey data - manuscript_r_input.csv"),
                  header=TRUE,
                  stringsAsFactors=TRUE, 
                  sep=",",
@@ -62,14 +67,8 @@ data %>%
 data %>%
   count(education_collapsed)
 ```
-*Note on non-binary participants:* The non-binary participants (n = 5) were randomnly assigned to male or female to comply with cell size requirements of downstream models. The code below is what was used for this process; the gender assinments were manually fixed in the CSV file before inputting it, so the code below will show no non-binary participants and is therefore commented out to prevent run issues, but we include the code for transparency of the data cleaning process. Additionally, the qualtrics ID's of the non-binary participants, and the genders they were randomnly assigned, are listed below:
+*Note on non-binary participants:* The non-binary participants (n = 5) were randomnly assigned to male or female to comply with cell size requirements of downstream models. The code below is what was used for this process; the gender assinments were manually fixed in the CSV file before inputting it, so the code below will show no non-binary participants and is therefore commented out to prevent run issues, but we include the code for transparency of the data cleaning process. Additionally, the qualtrics ID's of the non-binary participants were recorded. The record of which participants were reassigned, and to which category, is kept with the restricted data and is available with the data on request (see the repository README).
 
-qualtrics_ID	assigned_gender
-R_5C5NoHjKWxHg4AV	Male
-R_1MascCKjaSmk6od	Male
-R_6GPmBl05REg4fUB	Female
-R_5NvJVciUKDmiktv	Female
-R_3QMUG9a3vaML1Tf	Male
 ```{r}
 #This is the script used for randomnly assigning gender to non-binary participants (read note above)
 #set.seed(123)
@@ -302,7 +301,7 @@ data %>%
   summarise(
     mean_episode_sentiment = mean(episode_sentiment, na.rm = TRUE),
     sd_episode_sentiment = sd(episode_sentiment, na.rm = TRUE))
-View(data)
+# View(data)  # interactive only; commented out so the file knits
 
 #Welch's t-test asssessing difference in episode sentiment between shows
 t_diff_ep <- t.test(episode_sentiment ~ tv_show, data = data)
@@ -510,7 +509,7 @@ print(final_df)
 
 Re-read in data, since the data preparation for the regression models and MG-SEM is slightly different than the data preparation for the prior ANOVAs and other analyses. The CSV file is the same, but we rename it data_model to avoid run issues. 
 ```{r}
-data_model <- read.csv("data/final survey data - manuscript_r_input.csv",
+data_model <- read.csv(here::here("data", "final survey data - manuscript_r_input.csv"),
                  header=TRUE,
                  stringsAsFactors=TRUE, 
                  sep=",",
@@ -1084,6 +1083,8 @@ petition_episodeattitude_plot
 ```{r}
 #Note: We needed to combine the "Hispanic, Latinx, or Chicanx" ethnicity category and the "White or Caucasian,Hispanic, Latinx, or Chicanx" ethnicity category just for this model, because no "Hispanic, Latinx, or Chicanx" participants donated to GFWA and it's causing complete separation; we therefore create a new ethnicity variable called ethicity_model to preserve ethnicity_collapsed for other models
 
+data_scores$ethnicity_model <- data_scores$ethnicity_collapsed  # added: ethnicity_model was used below but never created
+
 levels(data_scores$ethnicity_model)[
   levels(data_scores$ethnicity_model) %in% 
   c("Hispanic, Latinx, or Chicanx", 
@@ -1211,6 +1212,15 @@ pred_episode <- predictions(m_5_covariates,
                        attitude_episode_z = seq(-3, 3, by = 0.1)),
     type = "probs")
 
+# added for reproducibility: newer marginaleffects (>= 1.0) can omit the grid columns from the output,
+# so attach them from the grid by row id when they are missing
+if (!"attitude_episode_z" %in% names(pred_episode)) {
+  grid_pred_episode <- datagrid(model = m_5_covariates, tv_show = c("Blue Planet", "Wicked Tuna"),
+                         attitude_episode_z = seq(-3, 3, by = 0.1))
+  pred_episode$tv_show <- grid_pred_episode$tv_show[pred_episode$rowid]
+  pred_episode$attitude_episode_z <- grid_pred_episode$attitude_episode_z[pred_episode$rowid]
+}
+
 pred_episode <- pred_episode %>%
   mutate(
     conf.low  = pmax(conf.low, 0),
@@ -1250,6 +1260,15 @@ pred_hfr <- predictions(m_5_covariates,
     newdata = datagrid(tv_show = c("Blue Planet", "Wicked Tuna"),
                        attitude_hfr_z = seq(-3, 3, by = 0.1)),
     type = "probs")
+
+# added for reproducibility: newer marginaleffects (>= 1.0) can omit the grid columns from the output,
+# so attach them from the grid by row id when they are missing
+if (!"attitude_hfr_z" %in% names(pred_hfr)) {
+  grid_pred_hfr <- datagrid(model = m_5_covariates, tv_show = c("Blue Planet", "Wicked Tuna"),
+                         attitude_hfr_z = seq(-3, 3, by = 0.1))
+  pred_hfr$tv_show <- grid_pred_hfr$tv_show[pred_hfr$rowid]
+  pred_hfr$attitude_hfr_z <- grid_pred_hfr$attitude_hfr_z[pred_hfr$rowid]
+}
 
 pred_hfr <- pred_hfr %>%
   mutate(
