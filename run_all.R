@@ -26,12 +26,20 @@ if (length(missing) > 0) {
 # For the exact versions used to verify the code, run renv::restore() first (see README).
 pkgs <- c("tidyverse", "effectsize", "psych", "car", "DescTools", "ggeffects", "sandwich",
           "lmtest", "biotools", "lavaan", "semTools", "emmeans", "mlogit", "nnet",
-          "marginaleffects", "irr", "mediation", "ordinal", "e1071", "patchwork", "here",
+          "marginaleffects", "irr", "mediation", "ordinal", "e1071", "patchwork", "here", "lavaan.mi",
           "rmarkdown", "knitr")
 not_installed <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
 if (length(not_installed) > 0) {
   stop("Install these packages first: ", paste(not_installed, collapse = ", "),
        "\n(or run renv::restore() to install the recorded versions).", call. = FALSE)
+}
+
+# The reported MG-SEM standard errors and scaled chi-square difference tests were computed with
+# lavaan 0.6-20. lavaan 0.7 gives the same estimates but different robust standard errors.
+if (packageVersion("lavaan") >= "0.7") {
+  warning("lavaan ", packageVersion("lavaan"), " is installed; the manuscript used lavaan 0.6-20. ",
+          "MG-SEM standard errors and model-comparison tests will differ. Run renv::restore() to match.",
+          call. = FALSE, immediate. = TRUE)
 }
 
 dir.create("output", showWarnings = FALSE)

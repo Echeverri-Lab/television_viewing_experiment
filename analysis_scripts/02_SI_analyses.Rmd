@@ -13,6 +13,10 @@ Install packages and load libraries; Load data
 ```{r, results='hide', message=FALSE, warning=FALSE}
 library(tidyverse)
 library(patchwork)
+
+# Treatment (dummy) contrasts, as used for the SI tables. Set explicitly because 01_main_analyses.Rmd
+# sets sum contrasts, and the option would otherwise carry over when both files run in one R session.
+options(contrasts = c("contr.treatment", "contr.poly"))
 library(effectsize)
 library(psych)
 library(ordinal)    
@@ -448,7 +452,8 @@ for (item in c("characterid_2_z", "characterid_5_z", "characterid_7_z", "charact
     data = data)
   result <- coeftest(fit, vcov = vcovHC(fit, type = "HC3"))
   cat("\n", item, "\n")
-  print(result)}
+  print(result)
+  print(Anova(fit, vcov = vcovHC(fit, type = "HC3"), type = 3))} # Type III F-tests reported in Table S21
 ```
 
 Run MANOVA
@@ -1106,11 +1111,12 @@ print(omnibus_results)
 # ── Table 2: Individual coefficient ORs ───────────────────────────
 or_results <- map_dfr(likert_cols_aa, ~ {
   question <- .x
+  # same covariates as the omnibus models above (fishing and fish consumption, not TV viewing)
   fit <- clm(
     as.formula(paste(question,
       "~ tv_show + age + gender +
          education_collapsed + ethnicity_collapsed +
-         realitytv_frequency + naturetv_frequency")),
+         fishing_frequency + fish_consumption_frequency")),
     data    = data_ordinal, link    = "logit",
     control = clm.control(maxIter = 1000, gradTol = 1e-6))
   coef_names      <- names(coef(fit))
