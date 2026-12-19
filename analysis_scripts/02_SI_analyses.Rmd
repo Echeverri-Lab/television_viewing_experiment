@@ -12,6 +12,7 @@ This file contains the code for the analyses that are not included in the main t
 Install packages and load libraries; Load data
 ```{r, results='hide', message=FALSE, warning=FALSE}
 library(tidyverse)
+library(patchwork)
 library(effectsize)
 library(psych)
 library(ordinal)    
@@ -23,7 +24,7 @@ library(lmtest)
 library(biotools) 
 
 #load data 
-data <- read.csv("/Users/alexandraboren/Documents/github/wicked_tuna/data/final survey data - manuscript_r_input.csv",
+data <- read.csv(here::here("data", "final survey data - manuscript_r_input.csv"),
                  header=TRUE,
                  stringsAsFactors=TRUE, 
                  sep=",",
@@ -626,6 +627,7 @@ assumption_fp <- map_dfr(
          fishing_frequency_z + fish_consumption_frequency_z")),
     data = data_excl_fishna)
 
+  sw    <- shapiro.test(residuals(fit))  # added: `sw` was used below but never defined
   lev   <- leveneTest(
     as.formula(paste(item, "~ tv_show")),
     data = data_excl_fishna)
@@ -706,7 +708,7 @@ print(manova_fishpurchase_df)
 Preparing data for ordinal regression analysis: Re-load the same CSV file as above and name it "data_ordinal" - this will be used for the ordinal regression analyses, since these analyses require the outcome variables to be ordered factors, and we therefore do not transform the items as we have already done to narrtrans_1 and narrtrans_2 in "data".
 ```{r, results='hide', message=FALSE, warning=FALSE}
 #load ordinal regression data 
-data_ordinal <- read.csv("/Users/alexandraboren/Documents/github/wicked_tuna/data/final survey data - manuscript_r_input.csv",
+data_ordinal <- read.csv(here::here("data", "final survey data - manuscript_r_input.csv"),
                  header=TRUE,
                  stringsAsFactors=TRUE, 
                  sep=",",
@@ -1318,7 +1320,7 @@ The code belows shows how the sentiment scores for episode words, fish words (pr
 Words associated with the episode
 ```{r}
 ##Upload CSV file of words associated with the episode (sentiment of positive, negative, or neutral was assigned to each word)
-data_episode <- read.csv("/Users/alexandraboren/Documents/github/wicked_tuna/data/episode_words_sentiment_manuscript.csv",
+data_episode <- read.csv(here::here("data", "episode_words_sentiment_manuscript.csv"),
                  header=TRUE,
                  stringsAsFactors=TRUE, 
                  sep=",",
@@ -1348,7 +1350,7 @@ head(sentiment_scores_ep) #participant with 3 positive words should score 1.0; 3
 Words associated with fish
 ```{r}
 ##Upload CSV file of words associated with fish pre and post viewing (sentiment of positive, negative, or neutral was assigned to each word)
-data_fish <- read.csv("/Users/alexandraboren/Documents/github/wicked_tuna/data/fish_words_sentiment_manuscript.csv",
+data_fish <- read.csv(here::here("data", "fish_words_sentiment_manuscript.csv"),
                  header=TRUE,
                  stringsAsFactors=TRUE, 
                  sep=",",

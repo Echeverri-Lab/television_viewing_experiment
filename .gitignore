@@ -50,3 +50,12 @@ rsconnect/
 
 # Prevent future upload of participant data
 *.csv
+
+# Knitted reports and run outputs
+output/
+*.html
+analysis_scripts/*_files/
+
+# renv project library (renv.lock is tracked)
+renv/library/
+renv/staging/
