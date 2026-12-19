@@ -40,7 +40,13 @@ Code for the remaining display items (the word clouds in Figs. S2–S3, the Like
 
 ## Data availability
 
-The participant-level data are not public. They include demographics and free-text answers that could identify participants, and are shared on request under the conditions of the University of California, Berkeley Committee for Protection of Human Subjects (protocol 2025-04-18535). Contact the corresponding author, Alejandra Echeverri (ale.echeverri@berkeley.edu). [`data/README.md`](data/README.md) describes the three files and every variable, so the code can be read without the data.
+Data are available from the University of California Berkeley and are stored in the Department of Environmental Science, Policy and Management following the guidelines of the Institutional Review Board for researchers who meet the criteria for access to behavioral and social science data. Contact the authors for information regarding access.
+
+To ask about access, contact the corresponding author, Alejandra Echeverri (ale.echeverri@berkeley.edu). No participant data are in this repository or its history. [`data/README.md`](data/README.md) describes the three files and every variable, so the code can be read without the data.
+
+## Ethics
+
+The study was approved by the University of California, Berkeley Committee for Protection of Human Subjects (protocol 2025-04-18535). Participants gave informed consent online. The study used incomplete disclosure (the petitions were created for the study), and participants could request a debriefing that explained this.
 
 ## Reproducing the analyses
 

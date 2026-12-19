@@ -1,13 +1,10 @@
 # Data
 
-The participant-level data are **not** included in this repository. They come from an online survey of
-400 U.S. adults recruited through Prolific and contain demographic information and free-text responses that
-could, in combination, identify participants. Under the conditions of approval from the University of
-California, Berkeley Committee for Protection of Human Subjects (protocol 2025-04-18535), the data are
-shared only on request.
+The participant-level data are **not** included in this repository. Under the study's approved protocol (UC Berkeley CPHS 2025-04-18535), raw data are not published.
 
-**To request the data**, contact the corresponding author, Alejandra Echeverri (ale.echeverri@berkeley.edu).
-De-identified data are provided subject to a data use agreement.
+Data are available from the University of California Berkeley and are stored in the Department of Environmental Science, Policy and Management following the guidelines of the Institutional Review Board for researchers who meet the criteria for access to behavioral and social science data. Contact the authors for information regarding access.
+
+Contact: Alejandra Echeverri (ale.echeverri@berkeley.edu).
 
 ## Files expected in this folder
 
