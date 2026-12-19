@@ -464,6 +464,11 @@ data_donated <- data[data$donate_amount > 0, ]
 
 table(data_donated$tv_show) #how many participants per tv show donated
 
+#Mean and SD of donation amount per condition and recipient, donors only (Table S12)
+data_donated %>%
+  group_by(tv_show, donate_recipient) %>%
+  summarise(n = n(), mean_donation = round(mean(donate_amount), 3), sd_donation = round(sd(donate_amount), 3), .groups = "drop")
+
 ###Linear model testing impact of tv show, donate recipient, and other demographic demographics on donation amount
 m_donation_amount <- lm(donate_amount ~ tv_show + donate_recipient + age + gender + education_collapsed + ethnicity_collapsed, data = data_donated)
 
@@ -1113,6 +1118,16 @@ m_5_covariates <- multinom(
 #Predictor significance
 Anova(m_5_covariates, type = 2)
 
+#Overall model fit (Table S8): likelihood ratio test against an intercept-only model, and Nagelkerke R2
+null_model_5 <- multinom(donate_recipient ~ 1, data = data_scores[rownames(model.frame(m_5_covariates)), ], trace = FALSE)
+lr_5  <- as.numeric(2 * (logLik(m_5_covariates) - logLik(null_model_5)))
+df_5  <- attr(logLik(m_5_covariates), "df") - attr(logLik(null_model_5), "df")
+n_5   <- nrow(model.frame(m_5_covariates))
+r2_cs <- 1 - exp(-lr_5 / n_5)
+r2_nk <- r2_cs / (1 - exp(2 * as.numeric(logLik(null_model_5)) / n_5))
+cat("H5 LRT chi2 =", round(lr_5, 2), "on", df_5, "df, p =", signif(pchisq(lr_5, df_5, lower.tail = FALSE), 3),
+    "; Nagelkerke R2 =", round(r2_nk, 3), "\n")
+
 
 #Coefficients, p-values, and RRRs
 z_scores <- summary(m_5_covariates)$coefficients / 
@@ -1605,14 +1620,18 @@ SEM_fit_CIHFR_freed <- sem(
     "narrtrans_5~1",
     "characterid_1 ~1",
     "characterid_2 ~1",
-    "attitude_hfr~attitude_episode",
-    "attitude_hfr~character_identification"  # additionally freed
+    "attitude_hfr~character_identification"  # only this structural path freed
+    # (the working script also freed attitude_hfr~attitude_episode here, which made this model
+    #  identical to SEM_fit_both_freed below)
   ),
   std.lv        = TRUE,
   estimator     = "MLR",
   missing       = "fiml",
   fixed.x       = FALSE
 )
+
+# Estimates for SI Table S18 (character identification -> human-fish attitude freed)
+summary(SEM_fit_CIHFR_freed, standardized = TRUE, fit.measures = TRUE)
 
 #MG-SEM with no regression paths freed
 SEM_fit_none_freed <- sem(
@@ -1660,6 +1679,6 @@ SEM_fit_both_freed <- sem(
   fixed.x       = FALSE
 )
 
-lavTestLRT(SEM_fit_CIHFR_freed, SEM_fit_both_freed)
-lavTestLRT(SEM_fit, SEM_fit_both_freed) 
+lavTestLRT(SEM_fit_CIHFR_freed, SEM_fit_both_freed) # CI->HFR freed vs both freed
+lavTestLRT(SEM_fit, SEM_fit_both_freed)             # episode->HFR freed vs both freed
 ```
